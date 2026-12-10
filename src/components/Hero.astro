@@ -2,7 +2,7 @@
 import { Image } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
 import DraftContentNotice from '@astrojs/starlight/components/DraftContentNotice.astro';
-import { LinkButton, Icon } from '@astrojs/starlight/components';
+import { LinkButton } from '@astrojs/starlight/components';
 
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, image, actions = [] } = data.hero || {};
@@ -61,19 +61,11 @@ if (image) {
 
 			{
 				!is404 && (
-					<div class="hero-note-inline">
-						<div class="hero-note-header">
-							<Icon name="rocket" class="hero-note-icon-svg" />
-							<span>{isId ? 'Catatan Pembelajaran & Riset Pribadi' : 'Educational & Research Disclaimer'}</span>
-						</div>
-						<div class="hero-note-content">
-							<p>
-								{isId
-									? 'Proyek Auriya dan seluruh dokumentasi teknis ini dibuat semata-mata sebagai sarana riset mandiri, eksplorasi optimasi performa Android root, serta pembelajaran pribadi.'
-									: 'This project and its technical documentation are developed purely for personal learning, architectural exploration, and Android kernel/userspace optimization research.'}
-							</p>
-						</div>
-					</div>
+					<p class="hero-note-inline">
+						{isId
+							? 'Auriya adalah proyek eksperimen untuk perangkat root. Dukungan fitur bergantung pada kernel dan ROM perangkat.'
+							: 'Auriya is an experimental project for rooted devices. Feature support depends on the device kernel and ROM.'}
+					</p>
 				)
 			}
 		</div>

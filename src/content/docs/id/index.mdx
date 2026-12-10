@@ -1,57 +1,45 @@
 ---
-title: Auriya Wiki
-description: Dokumentasi teknis tentang Auriya dan hasil eksperimen saya.
+title: Wiki Auriya
+description: Instalasi, konfigurasi, arsitektur, dan diagnostik Auriya untuk perangkat Android root.
 template: splash
 hero:
-  tagline: Dokumentasi teknis tentang Auriya dan hasil eksperimen saya.
-  image:
-    file: ../../../assets/kurukuru.gif
-    alt: Maskot Kurukuru
+  tagline: Atur profil game, baca telemetri frame, dan pahami perubahan yang diterapkan daemon pada perangkat.
   actions:
-    - text: Baca Dokumentasi
+    - text: Pasang Auriya
       link: /id/getting-started/installation/
-      icon: right-arrow
       variant: primary
-    - text: Repositori GitHub
-      link: https://github.com/pavelc4/auriya
+    - text: Baca arsitekturnya
+      link: /id/architecture/overview/
       variant: secondary
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+## Pilih halaman yang kamu butuhkan
 
-## Fitur Utama
+<div class="doc-paths">
+  <div>
+    <h3>Siapkan perangkat</h3>
+    <p>Periksa <a href="/id/getting-started/requirements/">persyaratan Android 13 dan arm64</a>, lalu ikuti <a href="/id/getting-started/first-run/">penggunaan pertama</a> dan <a href="/id/getting-started/configuration/">konfigurasi</a>.</p>
+  </div>
+  <div>
+    <h3>Atur profil game</h3>
+    <p>Baca <a href="/id/reference/gamelist/">field profil game</a> dan <a href="/id/getting-started/performance-tuning/">panduan tuning</a> untuk memilih target FPS serta refresh rate layar.</p>
+  </div>
+  <div>
+    <h3>Ikuti alur runtime</h3>
+    <p>Baca <a href="/id/architecture/data-flow/">aliran data</a> untuk event dan thread worker, atau <a href="/id/reference/stats-api/">telemetri</a> untuk field JSON yang dibaca klien.</p>
+  </div>
+  <div>
+    <h3>Cari penyebab masalah</h3>
+    <p>Mulai dari <a href="/id/development/debugging/">diagnostik</a>, lalu gunakan <a href="/id/reference/commands/">referensi CLI</a> untuk memeriksa Binder, deteksi aplikasi aktif, dan dukungan perangkat.</p>
+  </div>
+</div>
 
-<CardGrid>
-  <Card title="Rust" icon="seti:rust">
-    Berjalan sebagai proses latar belakang di userspace untuk mengelola status sistem, evaluasi loop tick, dan penulisan node hardware.
-  </Card>
-  <Card title="Kala" icon="seti:c">
-    Membaca langsung timing frame dari buffer grafis dan surface compositor untuk mendeteksi FPS serta frame drop secara akurat.
-  </Card>
-  <Card title="Dynamic Governor" icon="seti:config">
-    Menyesuaikan frekuensi cluster CPU dan GPU secara dinamis berdasarkan beban render dan target frame pacing game.
-  </Card>
-  <Card title="Profil Otomatis Per-Aplikasi" icon="seti:json">
-    Menerapkan konfigurasi penjadwalan, batasan refresh rate, dan tweak sistem secara otomatis saat game target dibuka.
-  </Card>
-  <Card title="CLI Tools" icon="linux">
-    Menyediakan socket Unix domain untuk query metrik sistem serta CLI `auriyactl` untuk kontrol dan scripting via terminal.
-  </Card>
-  <Card title="Aplikasi Manajer Kotlin" icon="seti:kotlin">
-    Aplikasi Android berbasis Kotlin & Jetpack Compose untuk mengedit konfigurasi, memantau telemetri live, dan mengontrol daemon.
-  </Card>
-</CardGrid>
+## Yang berjalan di ponsel
 
-## Integrasi AI & Format Mesin
+Modul root menyalakan daemon Rust saat boot. Daemon melacak aplikasi aktif, menerapkan profil game, dan memublikasikan telemetri lewat soket Unix. Kala menyediakan event frame untuk FAS pada kernel yang mendukungnya. Manajer Compose mengelola layar konfigurasi, HUD opsional, dan rekaman sesi.
 
-<CardGrid>
-  <Card title="Katalog llms.txt" icon="open-book">
-    Katalog penelusuran standar sesuai spesifikasi llmstxt.org. Akses [`/llms.txt`](/llms.txt) untuk navigasi terstruktur bagi model AI.
-  </Card>
-  <Card title="Dataset Konteks Lengkap" icon="document">
-    File teks gabungan ([`llms-small.txt`](/llms-small.txt) & [`llms-full.txt`](/llms-full.txt)) memuat spesifikasi IPC, arsitektur, dan referensi tuning.
-  </Card>
-  <Card title="Siap untuk Agent & IDE" icon="rocket">
-    Dapat langsung dihubungkan ke Cursor, Windsurf, Claude Code, Antigravity, dan Copilot. Baca [Panduan Konteks LLM](/id/reference/llms/).
-  </Card>
-</CardGrid>
+Kode sumber ada di <a href="https://github.com/pavelc4/auriya">GitHub</a>. <a href="/id/development/project-structure/">Struktur proyek</a> dan <a href="/id/development/building/">panduan build</a> membahas daemon, CLI, serta aplikasi Android.
+
+## Dokumentasi untuk alat bantu
+
+Gunakan <a href="/llms.txt">llms.txt</a> untuk menemukan halaman, <a href="/llms-small.txt">llms-small.txt</a> untuk bundel ringkas, atau <a href="/llms-full.txt">llms-full.txt</a> untuk dokumentasi lengkap. <a href="/id/reference/llms/">Panduan integrasi LLM</a> menjelaskan cara memakainya.

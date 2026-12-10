@@ -10,7 +10,7 @@ export default defineConfig({
     plugins: [tailwindcss()],
   },
   integrations: [
-    mermaid(),
+    mermaid({ enableLog: false }),
     starlight({
       title: 'Auriya',
       favicon: '/kurukuru.gif',
@@ -20,14 +20,14 @@ export default defineConfig({
       expressiveCode: {
         themes: ['catppuccin-mocha', 'catppuccin-latte'],
         styleOverrides: {
-          borderRadius: '16px',
+          borderRadius: '8px',
           borderWidth: '1px',
           borderColor: 'var(--m3-outline-variant)',
           codeBackground: 'var(--m3-surface-container)',
-          codeFontFamily: "'Geist', 'JetBrains Mono', 'Fira Code', monospace",
-          codeFontSize: '0.88rem',
-          codeLineHeight: '1.65',
-          uiFontFamily: "'Geist', 'JetBrains Mono', monospace",
+          codeFontFamily: 'var(--sl-font-mono)',
+          codeFontSize: '0.9rem',
+          codeLineHeight: '1.7',
+          uiFontFamily: 'var(--sl-font)',
           frames: {
             shadowColor: 'rgba(0, 0, 0, 0.15)',
             terminalBackground: 'var(--m3-surface-container)',
@@ -70,27 +70,6 @@ export default defineConfig({
             type: 'module',
           },
           content: `
-            async function initMermaid() {
-              const nodes = document.querySelectorAll('pre[data-language="mermaid"], .language-mermaid, pre.mermaid');
-              if (!nodes || nodes.length === 0) return;
-
-              const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
-              const isDark = document.documentElement.dataset.theme !== 'light';
-              mermaid.initialize({
-                startOnLoad: false,
-                theme: isDark ? 'dark' : 'default',
-                fontFamily: 'inherit',
-              });
-              nodes.forEach((el) => {
-                const code = el.textContent || '';
-                const graphDiv = document.createElement('div');
-                graphDiv.className = 'mermaid';
-                graphDiv.textContent = code;
-                el.replaceWith(graphDiv);
-              });
-              mermaid.run();
-            }
-
             function enhanceTables() {
               const tables = document.querySelectorAll('.sl-markdown-content table');
               if (!tables || tables.length === 0) return;
@@ -99,18 +78,66 @@ export default defineConfig({
                 if (parent && !parent.classList.contains('table-wrapper')) {
                   const wrapper = document.createElement('div');
                   wrapper.className = 'table-wrapper';
+                  wrapper.tabIndex = 0;
+                  wrapper.setAttribute('role', 'region');
+                  wrapper.setAttribute('aria-label', document.documentElement.lang === 'id' ? 'Tabel, geser untuk membaca kolom lain' : 'Table, scroll to read more columns');
                   parent.insertBefore(wrapper, table);
                   wrapper.appendChild(table);
                 }
               });
             }
 
+            function labelSearch() {
+              const container = document.getElementById('starlight__search');
+              if (!container || container.dataset.labelled) return;
+              container.dataset.labelled = 'true';
+              const label = document.createElement('label');
+              label.htmlFor = 'auriya-search-input';
+              label.className = 'search-label';
+              label.textContent = document.documentElement.lang === 'id' ? 'Cari dokumentasi' : 'Search the docs';
+              container.before(label);
+              const status = document.createElement('p');
+              status.setAttribute('role', 'status');
+              status.hidden = true;
+              container.before(status);
+              const dialog = container.closest('dialog');
+              let checked = false;
+              dialog.addEventListener('toggle', async () => {
+                if (!dialog.open || checked) return;
+                checked = true;
+                status.textContent = document.documentElement.lang === 'id' ? 'Memuat pencarian...' : 'Loading search...';
+                status.hidden = false;
+                try {
+                  await import('/pagefind/pagefind.js');
+                  status.hidden = true;
+                } catch {
+                  status.setAttribute('role', 'alert');
+                  status.textContent = document.documentElement.lang === 'id' ? 'Pencarian gagal dimuat. Muat ulang halaman untuk mencoba lagi.' : 'Search could not load. Reload the page to try again.';
+                  container.hidden = true;
+                  label.hidden = true;
+                }
+              });
+              const attachLabel = () => {
+                const input = container.querySelector('input');
+                if (!input) return false;
+                input.id = label.htmlFor;
+                return true;
+              };
+              if (attachLabel()) return;
+              const observer = new MutationObserver(() => {
+                if (attachLabel()) observer.disconnect();
+              });
+              observer.observe(container, { childList: true, subtree: true });
+            }
+
             function initEnhancements() {
-              if (document.title.includes('Auriya | Auriya') || document.title.includes('Auriya Wiki | Auriya')) {
-                document.title = 'Auriya Wiki';
-              }
-              initMermaid();
               enhanceTables();
+              labelSearch();
+              document.querySelectorAll('pre.mermaid').forEach((diagram) => {
+                diagram.tabIndex = 0;
+                diagram.setAttribute('role', 'region');
+                diagram.setAttribute('aria-label', document.documentElement.lang === 'id' ? 'Diagram arsitektur, geser untuk melihat seluruh diagram' : 'Architecture diagram, scroll to view the full diagram');
+              });
             }
 
             if (document.readyState === 'loading') {
@@ -137,64 +164,64 @@ export default defineConfig({
       },
       sidebar: [
         {
-          label: 'Getting Started',
+          label: 'Getting started',
           translations: { id: 'Memulai' },
           items: [
-            { label: 'Requirements', slug: 'getting-started/requirements' },
-            { label: 'Installation', slug: 'getting-started/installation' },
-            { label: 'First Run', slug: 'getting-started/first-run' },
-            { label: 'Configuration', slug: 'getting-started/configuration' },
-            { label: 'Performance Tuning', slug: 'getting-started/performance-tuning' },
-            { label: 'Uninstall', slug: 'getting-started/uninstall' },
+            { slug: 'getting-started/requirements' },
+            { slug: 'getting-started/installation' },
+            { slug: 'getting-started/first-run' },
+            { slug: 'getting-started/configuration' },
+            { slug: 'getting-started/performance-tuning' },
+            { slug: 'getting-started/uninstall' },
           ],
         },
         {
           label: 'Architecture',
           translations: { id: 'Arsitektur' },
           items: [
-            { label: 'Overview', slug: 'architecture/overview' },
-            { label: 'Components', slug: 'architecture/components' },
-            { label: 'Data Flow', slug: 'architecture/data-flow' },
-            { label: 'Data Model', slug: 'architecture/data-model' },
-            { label: 'Use Cases', slug: 'architecture/use-cases' },
-            { label: 'Module Lifecycle', slug: 'architecture/module-lifecycle' },
+            { slug: 'architecture/overview' },
+            { slug: 'architecture/components' },
+            { slug: 'architecture/data-flow' },
+            { slug: 'architecture/data-model' },
+            { slug: 'architecture/use-cases' },
+            { slug: 'architecture/module-lifecycle' },
           ],
         },
         {
           label: 'Internals',
           translations: { id: 'Internal' },
           items: [
-            { label: 'IPC Protocol', slug: 'internals/ipc-protocol' },
-            { label: 'Native Binder IPC', slug: 'internals/binder-ipc' },
-            { label: 'FPS Detection', slug: 'internals/fps-detection' },
-            { label: 'Kala', slug: 'internals/kala-research' },
-            { label: 'Game Detection', slug: 'internals/game-detection' },
-            { label: 'Profile Scheduler', slug: 'internals/profile-scheduler' },
-            { label: 'System Tweaks', slug: 'internals/system-tweaks' },
+            { slug: 'internals/ipc-protocol' },
+            { slug: 'internals/binder-ipc' },
+            { slug: 'internals/fps-detection' },
+            { slug: 'internals/kala-research' },
+            { slug: 'internals/game-detection' },
+            { slug: 'internals/profile-scheduler' },
+            { slug: 'internals/system-tweaks' },
           ],
         },
         {
           label: 'Reference',
           translations: { id: 'Referensi' },
           items: [
-            { label: 'Settings Configuration', slug: 'reference/settings' },
-            { label: 'Game List Profile', slug: 'reference/gamelist' },
-            { label: 'Blacklist Configuration', slug: 'reference/blacklist' },
-            { label: 'Command Reference', slug: 'reference/commands' },
-            { label: 'Telemetry Protocol', slug: 'reference/stats-api' },
-            { label: 'Filesystem Layout', slug: 'reference/filesystem' },
-            { label: 'LLM Context (llms.txt)', slug: 'reference/llms' },
+            { slug: 'reference/settings' },
+            { slug: 'reference/gamelist' },
+            { slug: 'reference/blacklist' },
+            { slug: 'reference/commands' },
+            { slug: 'reference/stats-api' },
+            { slug: 'reference/filesystem' },
+            { slug: 'reference/llms' },
           ],
         },
         {
           label: 'Development',
           translations: { id: 'Pengembangan' },
           items: [
-            { label: 'Project Structure', slug: 'development/project-structure' },
-            { label: 'Building', slug: 'development/building' },
-            { label: 'CI/CD Workflows', slug: 'development/ci-cd' },
-            { label: 'Debugging', slug: 'development/debugging' },
-            { label: 'Contributing', slug: 'development/contributing' },
+            { slug: 'development/project-structure' },
+            { slug: 'development/building' },
+            { slug: 'development/ci-cd' },
+            { slug: 'development/debugging' },
+            { slug: 'development/contributing' },
           ],
         },
       ],
