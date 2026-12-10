@@ -1,206 +1,83 @@
 ---
-title: "IPC Protocol"
+title: "IPC protocol"
+description: "Text request grammar, plain-text replies, stats streams, and supported commands."
 ---
-The daemon exposes a local Unix socket. The manager app and `auriyactl` both use
-it to send commands and read status. This page documents the wire format and
-every command, request and response, exactly as implemented.
-
-:::info Verified against source
-Traced to Auriya commit
-[`10fe7c6`](https://github.com/pavelc4/auriya/tree/10fe7c6b56474a00513fec34ebac1376b30e95e6).
-Command grammar:
-[`src/daemon/ipc/commands.rs`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/src/daemon/ipc/commands.rs)
-(`Command::from_str`). Handlers and responses:
-[`src/daemon/ipc/handlers.rs`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/src/daemon/ipc/handlers.rs).
-:::
 
 ## Transport
 
-| Property | Value | Source |
-| --- | --- | --- |
-| Socket path | `/dev/socket/auriya.sock` | `SOCKET_PATH`, `src/common/constants.rs:1` |
-| Type | `AF_UNIX` stream | `handle_client(stream: UnixStream, …)`, `handlers.rs` |
-| Framing | Newline-delimited UTF-8 text, one command per line | `reader.read_line`, `handlers.rs` |
-| Greeting | Server sends `OK AURIYA IPC\n` immediately on connect | `handlers.rs` (`write_all(b"OK AURIYA IPC\n")`) |
-| Max input | **256 bytes per line**; longer → `ERR input too long`, line skipped | `handlers.rs` (`if s.len() > 256`) |
-| Whitespace | Each line is trimmed; commands split on whitespace | `commands.rs` (`s.split_whitespace()`) |
-| Session | Multiple commands per connection until `QUIT` or EOF | `while reader.read_line(...) > 0` |
+The daemon binds `/dev/socket/auriya.sock` as a Unix stream socket and attempts mode `0666`. Android SELinux policy still affects access. It sends `OK AURIYA IPC\n` on connection. Send one UTF-8 text command per newline. Command tokens are case-sensitive; selected argument values are normalized.
 
-A minimal exchange with `nc`:
+After trimming, a command longer than 256 bytes receives `ERR input too long`. This check happens after reading the line. Unknown commands receive `ERR unknown command (try HELP)`. Multiple commands can share a connection.
 
-```console
-$ nc -U /dev/socket/auriya.sock
-OK AURIYA IPC          ← greeting (server → client)
-PING                   ← you type this
-PONG                   ← reply
+```text
+OK AURIYA IPC
+PING
+PONG
 QUIT
 BYE
 ```
 
-### Response conventions
-
-- Success replies start with `OK ` (mutations) or return data directly (e.g.
-  `PONG`, JSON, `STATUS` fields).
-- Errors start with `ERR `. A parse failure yields `ERR <usage or reason>`; the
-  unknown-command reply is `ERR unknown command (try HELP)` (`commands.rs`).
-- `QUIT` replies `BYE` and closes; empty computed responses are not written.
+This shows an exchange: the client sends `PING` and `QUIT`; the server sends the other lines.
 
 ## Command grammar and aliases
 
-`Command::from_str` accepts a canonical token and, for many commands, a
-no-underscore alias (`commands.rs`). Command tokens are matched
-**case-sensitively** as shown (they are upper-case); their *arguments* may be
-normalized (profile/log tokens are upper-cased, `mode=` for games is
-lower-cased downstream).
-
-| Canonical | Alias | Argument |
+| Command | Alias or accepted form | Arguments |
 | --- | --- | --- |
-| `HELP` | `?` | — |
-| `STATUS` | — | — |
-| `ENABLE` / `DISABLE` | — | — |
-| `RELOAD` | — | — |
-| `RESTART` | — | — |
-| `SETLOG` | `SET_LOG` | `<TRACE\|DEBUG\|INFO\|WARN\|ERROR>` |
-| `SET_FPS` | `SETFPS` | `<u32>` |
-| `GET_FPS` | `GETFPS` | — |
-| `GET_SUPPORTED_RATES` | `GETRATES` | — |
-| `GET_STATS` | `GETSTATS` | — |
-| `STREAM_STATS` | `STREAMSTATS` | `[interval_ms]` |
-| `INJECT` | — | `<package>` |
-| `CLEAR_INJECT` | `CLEARINJECT` | — |
-| `GETPID` | `GET_PID` | — |
-| `PING` | — | — |
-| `QUIT` | — | — |
-| `SET_PROFILE` | `SETPROFILE` | `<FAST\|PERFORMANCE\|BALANCE\|POWERSAVE\|1\|2\|3\|4>` |
-| `SET_GOVERNOR` | `SETGOVERNOR` | `<governor>` |
-| `ADD_GAME` | `ADDGAME` | `<package>` |
-| `REMOVE_GAME` | `REMOVEGAME` | `<package>` |
-| `UPDATE_GAME` | `UPDATEGAME` | `<package> [gov= dnd= fps= fps_array= rate= mode= ceiling=]` |
-| `GET_GAMELIST` | `GETGAMELIST` | — |
-| `LIST_PACKAGES` | `LISTPACKAGES` | — |
+| `HELP` | `?` | None |
+| `PING`, `STATUS`, `ENABLE`, `DISABLE`, `RELOAD`, `RESTART`, `QUIT` | Same token | None |
+| `GETPID` | `GET_PID` | None |
+| `SETLOG` | `SET_LOG` | `TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR` |
+| `INJECT` | Same token | Package |
+| `CLEAR_INJECT` | `CLEARINJECT` | None |
+| `SET_PROFILE` | `SETPROFILE` | `PERFORMANCE`, `BALANCE`, `POWERSAVE`, `FAST`; aliases `1`, `2`, `3`, `4`, and `FAS` for Fast |
+| `SET_GOVERNOR` | `SETGOVERNOR` | Governor name |
+| `SET_FPS` | `SETFPS` | Unsigned integer |
+| `GET_FPS` | `GETFPS` | None |
+| `GET_SUPPORTED_RATES` | `GETRATES` | None |
+| `GET_STATS` | `GETSTATS` | None |
+| `STREAM_STATS` | `STREAMSTATS` | Optional interval in ms |
+| `ADD_GAME` | `ADDGAME` | Package |
+| `REMOVE_GAME` | `REMOVEGAME` | Package |
+| `UPDATE_GAME` | `UPDATEGAME` | Package followed by supported `key=value` tokens |
+| `GET_GAMELIST` | `GETGAMELIST` | None |
+| `LIST_PACKAGES` | `LISTPACKAGES` | None |
+| `WALT STATUS` | `WALT_STATUS` | None |
+| `WALT ON` | `WALT ENABLE`, `WALT_ENABLE` | None |
+| `WALT OFF` | `WALT DISABLE`, `WALT_DISABLE` | None |
+| `WALT AUTO` | `WALT_AUTO` | None |
 
-:::warning The `HELP` reply is incomplete
-The built-in `HELP` text (`handlers.rs`, `const HELP`) lists only a subset —
-it omits `SET_FPS`, `GET_FPS`, `GET_SUPPORTED_RATES`, `SET_PROFILE`,
-`GET_GAMELIST`, `UPDATE_GAME`, `LIST_PACKAGES`, `RESTART`, and `QUIT`. Trust this
-page (derived from the parser), not the `HELP` output, for the full set.
-:::
+The built-in `HELP` is a partial list. `Command::from_str` in `src/daemon/ipc/commands.rs` defines the accepted grammar.
 
-## Command reference
+## Status response
 
-Each entry gives the exact response format string from `handlers.rs`. `{…}`
-marks interpolated values.
-
-### Introspection
-
-| Command | Success response | Errors |
-| --- | --- | --- |
-| `PING` | `PONG` | — |
-| `HELP` / `?` | Multi-line command list (partial — see warning) | — |
-| `GETPID` / `GET_PID` | `PKG={pkg} PID={pid}`, or `PKG={pkg} PID=None`, or `PKG=None PID=None` | — |
-| `GET_FPS` | `FPS={measured:.1} TARGET={target}` (measured `0` if none) | — |
-| `GET_SUPPORTED_RATES` | JSON array of unique refresh rates, e.g. `[60,90,120]` (deduped/sorted from cached display modes) | `ERR JSON {e}` |
-| `GET_STATS` | Single-line JSON perf snapshot (fps/thermal/battery/cpu/gpu/session) — full schema in [Stats API](/reference/stats-api/) | `ERR JSON {e}` |
-| `STREAM_STATS [ms]` | Continuous JSON streaming of `StatsSnapshot` at specified interval (default: 1000ms, clamped 200–5000ms) until client disconnects | `ERR JSON {e}` |
-| `STATUS` | See [STATUS format](#status-response) below | — |
-
-#### STATUS response
-
-First line, always present:
+The first `STATUS` line includes:
 
 ```text
-ENABLED={bool} PACKAGES={count} OVERRIDE={Option<pkg>} LOG_LEVEL={level}
+ENABLED={bool} BINDER={OPERATIONAL|UNAVAILABLE} PACKAGES={count} OVERRIDE={option} LOG_LEVEL={level} VERSION={version} PROTOCOL={number}
 ```
 
-Then zero or more telemetry lines, emitted only when the corresponding data is
-present in `CurrentState` (`handlers.rs`, `Command::Status`):
+Optional telemetry lines report FPS/source, CPU cores and load, per-core data, GPU data, and CPU/GPU/battery temperatures. FPS sources are `ebpf`, `surfaceflinger`, `sysfs`, or `?`. `GETPID` returns package and tracked PID, with `None` when absent. `PING` returns `PONG`.
 
-```text
-FPS={value:.1} SOURCE={ebpf|sysfs|?}
-CPU_CORES={n} CPU_LOAD={pct}
-CORE_{id}={id} online={bool} freq={khz} governor={name} cluster={Little|Big|Prime|…}
-GPU_FREQ={mhz} GPU_LOAD={pct} GPU_VENDOR={vendor}
-TEMP_CPU={c|N/A} TEMP_GPU={c|N/A}
-```
+## State toggles and profile control
 
-One `CORE_{id}` line is emitted per online/known core. See
-[FPS detection](/internals/fps-detection/) for `SOURCE` semantics.
+Mutations generally return `OK` plus their operation name. `ENABLE` and `DISABLE` update the context's atomic flag. `INJECT` sets a foreground override; `CLEAR_INJECT` clears it. `SETLOG` reloads the tracing filter. `SET_PROFILE` applies a profile under the profile lock and replies `OK SET_PROFILE {Mode}` on success. `SET_GOVERNOR` updates the governor and cached balance value. `SET_FPS` changes the existing FAS controller target when present.
 
-### State toggles
+These runtime commands do not all persist settings. Use [configuration](/getting-started/configuration/) for file ownership and [profile scheduling](/internals/profile-scheduler/) for subsequent policy decisions.
 
-| Command | Success | Notes |
-| --- | --- | --- |
-| `ENABLE` | `OK ENABLED` | Sets the atomic enabled flag (`Ordering::Release`). |
-| `DISABLE` | `OK DISABLED` | Clears it. |
-| `SETLOG <LEVEL>` | `OK SET_LOG` | Live-reloads the logger filter (`src/daemon/ipc/handlers.rs`). Bad level → `ERR usage: SETLOG <TRACE\|DEBUG\|INFO\|WARN\|ERROR>`. |
-| `INJECT <pkg>` | `OK INJECT` | Forces a foreground package for debugging (overrides Native Binder ProcessObserver). |
-| `CLEAR_INJECT` | `OK CLEAR_INJECT` | Clears the override. |
+## Configuration lifecycle
 
-### Configuration lifecycle
+`RELOAD` reloads the game list, balance governor, and WALT state, returning `OK RELOADED {count}` or an error. Full engine settings reload is triggered by the file watcher; see [settings reload](/reference/settings/#reload-behavior).
 
-| Command | Success | Errors |
-| --- | --- | --- |
-| `RELOAD` | `OK RELOADED {n}` (`n` = reload result) | `ERR RELOAD {e}` |
-| `RESTART` | *(no response — daemon re-execs)* | `ERR RESTART_FAILED` if the relaunch spawn fails |
+IPC `RESTART` clears the daemon log, spawns a delayed `service.sh` launch in a new session, and schedules process exit. On a successful spawn the handler returns without a reply, so the connection closes. This differs from the CLI's local [restart behavior](/reference/commands/#restart-behavior).
 
-`RELOAD` re-reads config; `cpu.default_governor`, `daemon.default_mode`, `daemon.check_interval_ms`, FAS tuning parameters, and log filters take effect on reload (see [settings reference](/reference/settings/#reload-behavior)).
+## Game-list mutations
 
-`RESTART` clears `/data/adb/auriya/daemon.log`, spawns
-`sh -c "sleep 2 && sh /data/adb/modules/auriya/service.sh"` in a new session
-(`setsid`), then exits the current process after 500 ms (`handlers.rs`,
-`Command::Restart`). Because it returns before replying, clients see the
-connection close rather than an `OK`. This is distinct from `auriyactl restart`,
-which does the kill/relaunch itself — see [Command reference](/reference/commands/#restart-is-local-not-an-ipc-command).
+`ADD_GAME`, `REMOVE_GAME`, and `UPDATE_GAME` modify shared state and save `gamelist.toml`. Responses are `OK <operation> <package>` or `ERR` with an operation/reason. `UPDATE_GAME` accepts `gov`, `dnd`, `fps`, `fps_array`, `rate`, and `mode`; it ignores unknown tokens. The wire parser does not expose every field in the Rust update type.
 
-### Profile control
+`GET_GAMELIST` returns a bare JSON array. `LIST_PACKAGES` tries Binder package listing, then `/data/system/packages.list`, and formats `package:<name>` lines. Its worker has a four-second response timeout. See [game-profile persistence](/reference/gamelist/#persistence).
 
-| Command | Success | Errors |
-| --- | --- | --- |
-| `SET_PROFILE <MODE>` | `OK SET_PROFILE {Mode}` | `ERR SET_PROFILE {e}` on apply failure; `ERR usage: SETPROFILE <…>` on bad token |
-| `SET_GOVERNOR <gov>` | `OK SET_GOVERNOR {gov}` | Changes cached CPU governor for balance mode |
-| `SET_FPS <n>` | `OK SET_FPS {n}` | `ERR usage: SET_FPS <number>` on non-integer |
+## Telemetry streaming
 
-`SET_PROFILE` takes a **process-wide profile lock** before applying, so
-concurrent profile writes cannot interleave (`handlers.rs`, `profile_lock`).
-`MODE` ∈ `FAST`/`PERFORMANCE`/`BALANCE`/`POWERSAVE` (or numeric `4`/`1`/`2`/`3`). What each profile writes is
-documented once in
-[Architecture overview → What each static profile changes](/architecture/overview/#what-each-static-profile-changes).
+`GET_STATS` returns a single JSON envelope. `STREAM_STATS` sends `STREAM_START`, then JSON lines until `STOP`, `QUIT`, EOF, or a write failure. The interval defaults to 1000 ms and is clamped to 200 through 5000 ms. Invalid numeric interval input uses 1000 ms. A stop command returns `STREAM_STOPPED`; an outer `QUIT` returns `BYE` and closes the connection.
 
-### Game-list mutations
-
-All persist to `gamelist.toml` atomically on success (see
-[gamelist reference](/reference/gamelist/#persistence)). All can return
-`ERR lock poisoned` if the shared lock is poisoned, or `ERR SAVE_GAMELIST {e}` if
-the write fails after a successful in-memory change.
-
-| Command | Success | Command-specific error |
-| --- | --- | --- |
-| `ADD_GAME <pkg>` | `OK ADD_GAME {pkg}` | `ERR ADD_GAME {e}` (e.g. already exists) |
-| `REMOVE_GAME <pkg>` | `OK REMOVE_GAME {pkg}` | `ERR REMOVE_GAME {e}` (e.g. not found) |
-| `UPDATE_GAME <pkg> [k=v…]` | `OK UPDATE_GAME {pkg}` | `ERR UPDATE_GAME {e}` (e.g. not found) |
-| `GET_GAMELIST` | JSON array of game profiles | `ERR GET_GAMELIST {e}` |
-| `LIST_PACKAGES` | Raw `pm list packages` output | `ERR LIST_PACKAGES {e}` |
-
-`ADD_GAME` inserts a **fixed default profile** (governor `performance`, DnD on,
-mode `performance`), not the shipped example values — see
-[gamelist reference → ADD_GAME](/reference/gamelist/#add_game-package--injected-defaults).
-`UPDATE_GAME` token syntax (`gov=`, `dnd=`, `fps=`, `fps_array=`, `rate=`,
-`mode=`, `ceiling=`) is documented in the same page.
-
-### Session
-
-| Command | Response | Notes |
-| --- | --- | --- |
-| `QUIT` | `BYE` | Closes the connection. |
-| *(unknown)* | `ERR unknown command (try HELP)` | Any unrecognized token. |
-| *(line > 256 bytes)* | `ERR input too long` | Line skipped; connection stays open. |
-
-## Direction of data flow
-
-Commands and status flow **into** and **out of** the daemon over this socket. Foreground application lifecycles and system state are monitored directly through Native Binder IPC (registering an `IProcessObserver` with Android's `IActivityManager` and querying `IPowerManager`, `IDisplayManager`, `INotificationManager`, and `IWifiManager`), completely in memory with zero disk writes. See [Native Binder IPC](/internals/binder-ipc/) and [Data flow](/architecture/data-flow/).
-
-## Likely to drift first
-
-The per-command response strings and the alias list — they are literal format
-strings in `handlers.rs`. Re-verify against `src/daemon/ipc/commands.rs` and
-`src/daemon/ipc/handlers.rs`. The stale `HELP` text is a known gap.
+See [telemetry](/reference/stats-api/) for exact fields and sampling limits. Sources: `src/daemon/ipc/`, `src/daemon/context/`, and `src/common/constants.rs`.

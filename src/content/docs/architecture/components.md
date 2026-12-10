@@ -1,111 +1,51 @@
 ---
 title: "Components"
+description: "Source locations and responsibilities for Auriya's runtime components."
 ---
-Auriya is organized into two runtime planes (the Android Jetpack Compose Manager App and the aarch64 Rust Daemon) and structured into clean architectural layers with `mod.rs` facades. This page details each subsystem, where it lives in the repository, and what it owns.
 
-```mermaid
-flowchart TD
-    subgraph UI ["User Plane (Android App)"]
-        app["android/app (Jetpack Compose UI)"]
-        overlay["Floating Overlay HUD"]
-        prefs["DataStore Preferences"]
-    end
+## Daemon orchestration
 
-    subgraph CLI ["Client Plane (Terminal)"]
-        ctl["src/bin/auriyactl.rs (CLI Binary)"]
-        cli_lib["src/cli/ (App, Client, Executor)"]
-    end
+The `auriya` binary starts in `src/main.rs`. It installs diagnostics and logging, checks root access, takes an instance lock, loads configuration, and starts Binder plus the daemon engine.
 
-    subgraph Daemon ["Daemon Plane (Root Daemon)"]
-        subgraph L3 ["Layer 3: Orchestration (src/daemon)"]
-            ctx["DaemonContext (Shared State)"]
-            pipeline["Pipeline (Ingest -> Decide -> Apply)"]
-            engine["Engine (Tokio Event Loop)"]
-            ipc["IPC Socket Server (/dev/socket/auriya.sock)"]
-        end
+| Directory | Responsibility |
+| --- | --- |
+| `src/daemon/engine/` | Daemon construction, event loop, settings reload, tick state, and background telemetry publication |
+| `src/daemon/pipeline/` | `ingest`, `decide`, `apply`, FAS execution, and the ordered actuator worker |
+| `src/daemon/context/` | Shared IPC context and handlers for profiles, game-list changes, and telemetry |
+| `src/daemon/model/` | `CurrentState`, `LastState`, `DaemonEvent`, and startup configuration |
+| `src/daemon/ipc/` | Text-command parser, Unix socket listener, responses, and stats streams |
+| `src/daemon/watcher/` | Configuration and staged-module-update watchers |
+| `src/daemon/diag/` | Startup guards, signal handling, daemon watchdog, and diagnostic events |
 
-        subgraph L2 ["Layer 2: Core Domain (src/core)"]
-            fas["FAS (Controller, Buffer, Bottleneck)"]
-            profile["Profile State Machine"]
-            config["Config Engine (Settings & Gamelist)"]
-            stats["Telemetry & Stats (ApiResponse Envelope)"]
-            logger["Zero-Allocation Dmesg Logger"]
-        end
+The event loop owns `Daemon`. IPC handlers share a `DaemonContext` containing locks and references to selected state. `CurrentState` holds the published package, PID, profile, FPS, and hardware snapshots. These are separate types with different lifetimes and responsibilities.
 
-        subgraph L1 ["Layer 1: Platform & Hardware (src/platform)"]
-            binder["Native Binder IPC (rsbinder)"]
-            cpu["CPU Topology & Governors"]
-            gpu["GPU Devfreq (Adreno / MediaTek)"]
-            thermal["Hybrid IThermalService & Sysfs"]
-            common["OS & Kernel Tweaks (IO, VM, Mem)"]
-        end
-    end
+## Core processing
 
-    app <-->|Unix Domain Socket| ipc
-    ctl <-->|Unix Domain Socket| ipc
-    ipc --> ctx
-    engine --> pipeline
-    pipeline --> fas
-    pipeline --> profile
-    fas --> cpu
-    fas --> gpu
-    profile --> binder
-    profile --> common
-```
+| Directory | Responsibility |
+| --- | --- |
+| `src/core/config/` | Settings, game-list, and blacklist schemas plus installed paths |
+| `src/core/policy/` | Policy evaluation from a system snapshot |
+| `src/core/fas/` | Frame history, target selection, bottleneck classification, and scaling decisions |
+| `src/core/ebpf/` | Kala frame-stream integration |
+| `src/core/fps/` | FPS source selection: eBPF, SurfaceFlinger, then sysfs |
+| `src/core/profile/` | Mode parsing and profile application |
+| `src/core/scaling/` | Scaling actions, platform capabilities, and WALT data |
+| `src/core/telemetry/` | CPU, GPU, and battery collection |
+| `src/core/stats/` | `FpsStats`, `StatsSnapshot`, and `ApiResponse<T>` |
+| `src/core/status/` | System status cache and file-watcher support |
+| `src/core/pid/` | PID lifetime tracking |
+| `src/core/logger/` | Log writing, diagnostic context, telemetry logs, and DropBox reports |
 
-## Android Manager App — `android/app/`
+Core includes platform integration in the current implementation. Use [the architecture overview](/architecture/overview/) when assessing module boundaries.
 
-The user-facing management application (package `dev.auriya.app`):
-- **User Interface**: Built with modern Jetpack Compose and Material 3 Monet dynamic theming with lifted dark mode and AMOLED deep graphite contrast.
-- **Floating Overlay HUD**: Draggable real-time telemetry island with smooth sub-pixel float accumulation, orientation-aware screen margins, and dynamic layout adaptation (single-row island for $\le 3$ metrics, vertical stacked column for $> 3$ metrics).
-- **Compiler Stability**: All stats and telemetry models are annotated with `@Immutable` to ensure smart recomposition skipping.
-- **Data Persistence**: Settings are managed via AndroidX DataStore Preferences (`AppPrefs.kt`, `AutoRecordPrefs.kt`).
-- **Telemetry Streaming**: Connects as a client to the daemon's Unix domain socket (`/dev/socket/auriya.sock`) via root shell streaming, consuming the standardized `ApiResponse<Stats>` JSON envelope.
+## Platform adapters
 
-## Shared Kotlin — `android/shared/`
+`src/platform/binder/` connects to Android services through `rsbinder`. Its process observer receives foreground events; its actuators handle display, power, Wi-Fi, DnD, rotation, and other supported system actions. Binder availability and transaction support depend on the Android build.
 
-Shared data classes, TOML parser utilities, and root shell execution helpers (`RootShell.kt`) used across the Android app modules.
+`src/platform/cpu/` owns topology, governors, and ceilings. `src/platform/gpu/` handles supported GPU paths. `src/platform/thermal/` reads thermal zones and vendor `sconfig`. `src/platform/vendor/` contains SoC detection, vendor locks, and WALT/Snapdragon/MediaTek tuning. `src/platform/common/` contains procfs access, device information, and shared system tweaks.
 
-## Rust Daemon — `src/main.rs` & `src/`
+## Android manager and CLI
 
-The compiled root binary (`auriya`). Runs continuously in the background, consuming zero CPU cycles when idle. It is structured into three distinct layers:
+`android/app/` is the Compose app (`dev.auriya.app`, with `.debug` added for debug builds). It owns the screens, floating HUD, recordings, and app preferences. The shared Kotlin models and TOML parser live under `android/app/src/main/kotlin/dev/auriya/shared/`. Root-shell support lives in `android/app/src/main/kotlin/dev/auriya/app/data/RootShell.kt`. Gradle includes only the `:app` module.
 
-### Layer 1: Platform Adapters — `src/platform/`
-Encapsulates all direct hardware interactions, sysfs paths, and Android OS interfaces:
-- **`platform/binder/`**: Direct Native Binder IPC using `rsbinder`:
-  - `IActivityManager` (`ProcessObserver`): Real-time foreground event callbacks (`onForegroundActivitiesChanged`, `onProcessDied`).
-  - `INotificationManager`: Native Do Not Disturb actuator (`setInterruptionFilter`).
-  - `IDisplayManager`: Native refresh rate switching and display mode query.
-  - `IPowerManager`: Screen interactive state detection (`isInteractive`).
-  - `IWifiManager`: Low-latency Wi-Fi gaming lock (`acquireWifiLock`).
-  - `IActivityTaskManager`: Multi-window / freeform 30 FPS cap detection.
-  - `IThermalService`: Hybrid framework thermal query with sysfs fallback.
-- **`platform/cpu/`**: CPU cluster topology detection (Little/Big/Prime), governor switching, frequency scaling, and ceiling overrides.
-- **`platform/gpu/`**: Adreno (KGSL) and MediaTek (`gpufreq`) devfreq scaling and power mode toggles.
-- **`platform/thermal/`**: Thermal zone reader, throttling state detection, and multi-SoC temperature aggregation.
-- **`platform/common/`**: Kernel tweaks: I/O schedulers, virtual memory (`swappiness`, `vfs_cache_pressure`), touch panel boost, and kernel task scheduler optimizations.
-
-### Layer 2: Core Domain Logic — `src/core/`
-Implements hardware-independent decision engines and algorithms:
-- **`core/fas/`**: Frame-Aware Scheduling:
-  - `buffer.rs`: Frame-time history buffer and presentation-time tracking.
-  - `bottleneck.rs`: Real-time bottleneck classification (`CpuBound`, `GpuBound`, `Calm`).
-  - `controller.rs`: PID controller modulating frequencies to track target frame rates while maintaining thermal stability.
-- **`core/profile/`**: Profile definitions (`Powersave`, `Balance`, `Performance`, `Fast`) and transition logic.
-- **`core/config/`**: Configuration models (`settings.toml`, `gamelist.toml`) and inotify change detection.
-- **`core/stats/`**: Telemetry models, 0.1% low calculations, presentation-time weighted frame drops, and the standardized `ApiResponse<T>` envelope.
-- **`core/logger/`**: Zero-allocation dmesg-style direct file writer engine with boottime precision stamps, zero stderr heap overhead, and automatic log rotation.
-
-### Layer 3: Orchestration & Server — `src/daemon/`
-Coordinates the lifecycle and event-driven execution:
-- **`daemon/context.rs`**: Central `DaemonContext` holding atomic state, shared hardware handles, and channel senders.
-- **`daemon/engine.rs`**: Main Tokio event loop, graceful termination handler, and signal dispatcher.
-- **`daemon/pipeline.rs`**: Structured execution cycle: `ingest` $\rightarrow$ `decide` $\rightarrow$ `apply` $\rightarrow$ `fas_tick`.
-- **`daemon/ipc/`**: Unix domain socket server (`/dev/socket/auriya.sock`), parsing client commands and streaming structured JSON telemetry.
-
-## Control CLI — `src/bin/auriyactl.rs` & `src/cli/`
-
-Standalone command-line binary (`auriyactl`) compiled from the same repository:
-- Provides headless management without needing the Android application.
-- Supports commands: `auriyactl status`, `auriyactl profile <mode>`, `auriyactl restart`, and `auriyactl dump`.
-- Interacts with the daemon exclusively through `/dev/socket/auriya.sock`.
+`src/bin/auriyactl.rs` enters the CLI. `src/cli/app/` declares commands, `executor.rs` dispatches them, `commands/` implements them, and `output/` formats results. Some commands use the daemon socket; others inspect files or call Binder directly. See [the command reference](/reference/commands/).

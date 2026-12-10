@@ -1,138 +1,61 @@
 ---
-title: "Telemetry Protocol (GET_STATS)"
+title: "Telemetry protocol"
+description: "Stats transport, field names, sampling cadence, and interpretation limits."
 ---
-Auriya exposes real-time hardware telemetry and frame pacing statistics over `/dev/socket/auriya.sock`. The Jetpack Compose manager app and floating overlay HUD consume this stream to render metric cards, graphs, and benchmark session records.
 
-:::info Standardized JSON Envelope
-Starting in v2.2.0, all IPC responses are enclosed in the standardized `ApiResponse<T>` envelope format (`{"status":"ok","data":{...}}` or `{"status":"error","message":"..."}`).
-:::
+`GET_STATS` and `STREAM_STATS` return `ApiResponse<StatsSnapshot>` JSON on `/dev/socket/auriya.sock`. The connection also carries plain-text greeting and stream markers. Clients must distinguish those lines from JSON. Other IPC commands can return plain text or a JSON array.
 
-## Transport & Access
+## Transport
 
-| Parameter | Specification |
-| :--- | :--- |
-| **Command** | `GET_STATS` |
-| **Transport** | Unix domain socket `/dev/socket/auriya.sock` (mode `0666`) |
-| **Response** | Single-line JSON containing the `ApiResponse<StatsSnapshot>` envelope |
-| **Performance** | Computed on-demand with zero background buffer allocation when no clients are polling |
+| Request | Behavior |
+| --- | --- |
+| `GET_STATS` | One JSON line; default FPS window is 500 ms |
+| `STREAM_STATS` | Stream with a 1000 ms default interval |
+| `STREAM_STATS <ms>` | Interval clamped to 200 through 5000 ms; invalid input uses 1000 ms |
+| `STOP` or `QUIT` during a stream | Sends `STREAM_STOPPED` and leaves the stream loop |
 
-From any root shell or terminal:
+The server sends `OK AURIYA IPC` on connection and `STREAM_START` before streaming. Disconnecting or closing the input also stops a stream. For a single request from a root shell:
 
-```console
-$ printf 'GET_STATS\nQUIT\n' | nc -U /dev/socket/auriya.sock
-{"status":"ok","data":{"fps":{"avg":119.4,"peak":120.2,"low_1pct":114.2,"low_0_1pct":98.6,...},"thermal":{...},"daemon":{...},"binder":{...}}}
+```sh
+printf 'GET_STATS\nQUIT\n' | nc -U /dev/socket/auriya.sock
 ```
 
-## JSON Payload Schema
+This prints the greeting, JSON response, and `BYE`. Parse the line beginning with `{` as JSON. The successful envelope has `status: "ok"` and a `data` object.
 
-```json
-{
-  "status": "ok",
-  "data": {
-    "daemon": {
-      "version": "2.2.0",
-      "pid": 1337,
-      "rss_mb": 5.4,
-      "uptime_secs": 3600,
-      "active_profile": "performance",
-      "version_code": "52",
-      "commit": "9aef31b",
-      "arch": "aarch64"
-    },
-    "binder": {
-      "operational": true,
-      "screen_interactive": true,
-      "is_floating": false,
-      "wifi_low_latency": true,
-      "statusbar_locked": false,
-      "dnd_mode": 2,
-      "refresh_rate_hz": 120.0
-    },
-    "system": {
-      "uptime_secs": 86400,
-      "ram_total_mb": 11500,
-      "ram_avail_mb": 4200
-    },
-    "session": {
-      "pkg": "com.miHoYo.GenshinImpact",
-      "profile": "fast",
-      "active": true,
-      "is_game": true
-    },
-    "fps": {
-      "current": 60.0,
-      "min": 54.2,
-      "max": 60.5,
-      "avg": 59.8,
-      "peak": 61.2,
-      "low_1pct": 57.1,
-      "low_0_1pct": 52.4,
-      "dropped_frames": 3,
-      "jank": 1,
-      "frames": 1800
-    },
-    "cpu": {
-      "load_pct": 48.5,
-      "cores": [
-        { "id": 0, "khz": 1804800, "gov": "schedutil", "cluster": "Little", "online": true, "load_pct": 35.0 },
-        { "id": 4, "khz": 2400000, "gov": "performance", "cluster": "Big", "online": true, "load_pct": 62.0 },
-        { "id": 7, "khz": 2841600, "gov": "performance", "cluster": "Prime", "online": true, "load_pct": 78.0 }
-      ],
-      "available_governors": ["schedutil", "performance", "powersave"]
-    },
-    "gpu": {
-      "mhz": 680,
-      "load_pct": 74,
-      "vendor": "kgsl"
-    },
-    "thermal": {
-      "cpu_c": 56.4,
-      "gpu_c": 52.0,
-      "battery_c": 38.5,
-      "sconfig_supported": false
-    },
-    "battery": {
-      "pct": 82,
-      "current_ma": -450,
-      "voltage_v": 4.12,
-      "status": "Discharging",
-      "health": "Good"
-    }
-  }
-}
-```
+## Snapshot fields
 
-## Field Reference
+| Group | Fields |
+| --- | --- |
+| `fps` | Nullable; `avg`, `peak`, `low_1pct`, `low_01pct`, `std_dev_ms`, `jank`, `frames` |
+| `thermal` | `cpu_c`, `gpu_c`, `battery_c`, `sconfig_supported` |
+| `battery` | `pct`, `current_ma`, `voltage_v`, `status`, `health` |
+| `cpu` | Nullable; `load_pct`, `cores`, optional nonempty `available_governors` |
+| `cpu.cores[]` | `id`, `khz`, `gov`, `cluster`, `online`, `load_pct` |
+| `gpu` | Nullable; `mhz`, `load_pct`, `vendor`, optional `mem_mb` |
+| `session` | `pkg`, `profile`, `active`, `is_game` |
+| `daemon` | `version`, `protocol_version`, `pid`, `rss_mb`, `uptime_secs`, `active_profile`, `version_code`, `commit`, `arch`, `mod_updated_secs` |
+| `binder` | `operational`, `screen_interactive`, `is_floating`, `wifi_low_latency`, `statusbar_locked`, `dnd_mode`, `refresh_rate_hz` |
+| `system` | Nullable; `uptime_secs`, `ram_total_mb`, `ram_avail_mb` |
+| `walt` | Omitted when unsupported; WALT status from the vendor adapter |
 
-### `daemon`
-- **`version`**: Semantic version string (e.g. `2.2.0`).
-- **`rss_mb`**: Current memory RSS footprint in megabytes (typically ~5.5 MB).
-- **`active_profile`**: Current profile state (`fast`, `performance`, `balance`, `powersave`).
-- **`commit`**: Short Git commit hash of the running build.
+The current wire name is `low_01pct`. `current`, `min`, `max`, `low_0_1pct`, and `dropped_frames` are not fields of `FpsStats`.
 
-### `binder`
-- **`operational`**: True if direct connection to Android `servicemanager` is healthy.
-- **`screen_interactive`**: Screen status queried via `IPowerManager.isInteractive()`.
-- **`is_floating`**: True if current foreground activity is in freeform/floating window mode.
-- **`wifi_low_latency`**: True if `acquireWifiLock` low-latency lock is held via `IWifiManager`.
-- **`dnd_mode`**: Active Do Not Disturb filter (`1` for All, `2` for Priority gaming).
-- **`refresh_rate_hz`**: Active display refresh rate queried from `IDisplayManager`.
+## FPS interpretation
 
-### `fps` (Frame Pacing & Performance)
-- **`avg`**: Window mean frame rate ($1 / \text{mean frame duration}$).
-- **`low_1pct`**: Mean frame rate of the slowest 1% of frames (primary stutter index).
-- **`low_0_1pct`**: Mean frame rate of the slowest 0.1% of frames (extreme hitch index).
-- **`dropped_frames`**: Number of frames presentation-time weighted as dropped.
-- **`jank`**: Frames where rendering duration exceeded $1.5\times$ target frame interval.
+`avg` is the frame count divided by summed frame duration. The low fields use empirical frame-time percentiles; `std_dev_ms` is population frame-time standard deviation. `jank` counts frames slower than 1.5 times the target interval. The response clamps relevant rates to the known display limit.
 
-### `cpu` & `gpu`
-- **`cpu.load_pct`**: Global CPU utilization aggregated across all cores.
-- **`cpu.cores[]`**: Per-core frequency (`khz`), governor (`gov`), cluster classification (`Little`/`Big`/`Prime`), online status, and load percentage.
-- **`gpu.mhz`**: Active GPU frequency step.
-- **`gpu.load_pct`**: Active GPU busy percentage.
+When measured frame history is unavailable, stats can use a fresh sysfs reading or the daemon's cached FPS. That fallback sets average, peak, and both lows to the same value, `frames` to 1, and jank/deviation to zero. Those zeros do not establish stutter-free rendering. `fps` is null when no source supplies a reading; a monitored non-game app may still have FPS.
 
-### `thermal` & `battery`
-- **`thermal.cpu_c` / `gpu_c` / `battery_c`**: Temperatures in degrees Celsius.
-- **`battery.pct`**: Remaining battery percentage (0–100%).
-- **`battery.current_ma`**: Instantaneous current in milliamperes.
-- **`battery.voltage_v`**: Battery terminal voltage.
+## Sampling and status limits
+
+Daemon ticks publish CPU/GPU/thermal state through a blocking worker, with at most one such worker active. `GET_STATS` uses that published state and reads other snapshot inputs. Each stats stream has a separate collector that samples at its requested interval. A stream therefore does not share the daemon's CPU-load baseline.
+
+`session.active` means a package is monitored. `session.is_game` means it is a whitelisted game session. Consumers that specifically need game state should use the latter too.
+
+The current `BinderCard` emits `is_floating: false` and `dnd_mode: 0` as fixed values. They do not report live window/DnD state. Wi-Fi, status-bar lock, and refresh rate use cached adapter state; they are not fresh readbacks proving the vendor accepted a request. Android arm64 reports `daemon.arch` as `v8a`. Module metadata supplies the displayed version and commit when available, with source-defined fallbacks.
+
+## FPS auto-record (app-side)
+
+`BenchmarkRecorder` consumes `StatsParser.streamStats(1000L)` and checks the active package plus auto-record preference. It stores sampled summaries and can export CSV to `Download/auriya/`. The recording is owned by the app and does not contain every raw frame event. The manager first tries a direct `LocalSocket`, then falls back to `su` running `auriyactl stats --stream --json`.
+
+Sources: `src/core/stats/snapshot.rs`, `src/core/stats/fps.rs`, `src/daemon/context/telemetry.rs`, `src/daemon/ipc/handlers.rs`, and `android/app/src/main/kotlin/dev/auriya/app/data/stats/`.

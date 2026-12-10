@@ -1,93 +1,45 @@
 ---
-title: "Tweak Sistem"
+title: "Tweak sistem"
+description: "Helper profil, kontrol vendor, dukungan perangkat, dan pemulihan status."
 ---
-Lapisan tweak adalah tempat di mana daemon berinteraksi langsung dengan perangkat: penulisan terproteksi ke `/proc` dan `/sys`, ditambah tindakan framework yang dieksekusi langsung ke sistem Android melalui Native Binder IPC. Seluruh operasi di sini bersifat **best-effort dan bergantung pada perangkat** — node yang tidak ada akan dilewati dengan aman tanpa menyebabkan error fatal.
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke Auriya v2.2.0. File terkait:
-- [`src/platform/`](https://github.com/pavelc4/auriya/tree/main/src/platform/) (Adapter subsistem perangkat keras dan kernel)
-- [`src/platform/binder/actuators.rs`](https://github.com/pavelc4/auriya/blob/main/src/platform/binder/actuators.rs) (Aktuator Native Binder IPC)
-- [`src/core/profile/apply.rs`](https://github.com/pavelc4/auriya/blob/main/src/core/profile/apply.rs) (Mesin eksekusi profil)
-:::
+## Jalur perangkat dan profil
 
-## Peta Modul
+`src/core/profile/apply.rs` memanggil adapter di `src/platform/`. Kontrol CPU ada di `cpu/`, GPU di `gpu/mod.rs`, sensor termal serta `sconfig` di `thermal/`, tuning vendor di `vendor/`, dan operasi memori/scheduler/storage/sentuhan bersama di `common/`.
 
-Adapter perangkat keras berada di dalam `src/platform/`:
-
-| Modul | Tanggung Jawab |
+| Profil/helper | Perilaku yang diminta |
 | --- | --- |
-| `cpu/` (`governor.rs`, `ceiling.rs`, `topology.rs`) | Governor CPU, batas frekuensi (ceiling), boost, dan deteksi topologi core. |
-| `gpu/` (`adreno.rs`, `devfreq.rs`) | Mode performa/seimbang GPU Adreno KGSL dan devfreq umum. |
-| `thermal/` (`zones.rs`, `sconfig.rs`) | Pemantauan sensor termal multi-SoC dan kontrol mode thermal Xiaomi sconfig. |
-| `vendor/` (`detect.rs`, `snapdragon.rs`, `mtk.rs`) | Deteksi SoC dinamis dan kait optimasi khusus vendor. |
-| `common/` (`init.rs`, `memory.rs`, `sched.rs`, `storage.rs`, `touchpanel.rs`) | Tweak umum OS Android (block-I/O, swappiness/memori, scheduler, panel sentuh). |
-| `binder/` (`actuators.rs`, `client.rs`, `observer.rs`) | Klien RPC Native Binder, aktuator (DnD, refresh rate, lock Wi-Fi), dan observer proses. |
+| Performance | Menyalakan core tersimpan, mengatur governor terpilih, mengaktifkan boost, meminta performa vendor/GPU, menerapkan perubahan touch/scheduler/memori yang didukung, dan opsional mengatur proses game |
+| Fast | Memakai helper performance; tuning FAS menyediakan preset margin nol |
+| Balance | Mengatur governor yang diberikan, mematikan boost, meminta status vendor/GPU normal, dan memulihkan setelan touch/scheduler/memori seimbang |
+| Powersave | Memilih governor tersedia dengan prioritas schedutil atau walt, mematikan boost, meminta GPU powersave serta scheduler/memori seimbang, dan mengatur swappiness ke 60 |
+| GPU boost | Meminta mode performa GPU |
+| CPU boost | Mengatur governor/boost/scheduler dan proses secara opsional, sambil meminta mode GPU seimbang |
 
-Daftar perubahan yang dipicu oleh setiap profil dapat dilihat di [Ringkasan arsitektur → Perubahan statis setiap profil](/id/architecture/overview/#perubahan-yang-dilakukan-oleh-setiap-profil-statis).
+Ini adalah permintaan implementasi. Sebagian kegagalan penulisan dicatat atau diabaikan, sementara sebagian diteruskan sebagai error. Node yang tidak tersedia dan hasil tingkat atas yang sukses belum membuktikan semua perubahan berhasil.
 
-## Deteksi dan Caching Jalur (Path Caching)
+## Deteksi dan cache
 
-Tata letak sysfs bervariasi pada setiap perangkat Android, sehingga jalur dipindai **satu kali** dan disimpan dalam memori menggunakan `OnceLock`. `CpuPaths::scan` memeriksa node governor `cpu0..15` dan `policy0..7` serta `cpu1..15/online`, hanya menyimpan jalur yang benar-benar ada (`paths.rs`, `cpu_paths()`). Fungsi `set_governor_cached` kemudian menulis ke seluruh node governor yang tersimpan:
+Adapter mendeteksi lalu menyimpan jalur CPU, governor yang tersedia, topologi, identitas vendor, dan jalur perangkat terpilih. Susunan setiap perangkat berbeda. Gunakan `auriyactl doctor --hw-dump` untuk memeriksa perangkat saat ini, karena jalur atau governor tertentu belum tentu ada.
 
-```rust
-pub fn set_governor_cached(governor: &str) {
-    let paths = cpu_paths();
-    for path in &paths.governors_cpu    { let _ = std::fs::write(path, governor); }
-    for path in &paths.governors_policy { let _ = std::fs::write(path, governor); }
-}
-```
+Setelan WALT diselaraskan dari konfigurasi global. Sakelar Power HAL, touch, Wi-Fi, DnD, status bar, getaran, dan rotasi per game ditangani oleh jalur sesi game daemon. Lihat [profil game](/id/reference/gamelist/) dan [adapter Binder](/id/internals/binder-ipc/).
 
-Pola yang sama digunakan untuk menyimpan cache jalur Snapdragon KGSL/memlat **beserta nilai aslinya** agar dapat dipulihkan kembali saat keluar dari game (`SnapdragonPaths::scan`, `paths.rs`).
+## Lock vendor
 
-## Penulisan Terproteksi Best-Effort
+`VendorLock` di `src/platform/vendor/lock.rs` membaca sakelar vendor tetap yang tersedia, menyimpan nilai ketika penulisan berhasil, lalu menulis nilai konfigurasi. `unlock_all` mencoba memulihkan nilai tersimpan tersebut. Implementasi saat ini tidak membuat bind mount atau mengubah izin node itu.
 
-Prinsip utama yang diterapkan (misalnya pada `init.rs`): periksa keberadaan node, tulis nilainya, dan abaikan kegagalan. Node yang tidak ditemukan dilewati secara aman agar kompatibilitas lintas kernel tetap terjaga:
+| Node | Nilai yang diminta saat game |
+| --- | --- |
+| `/sys/module/mtk_fpsgo/parameters/perfmgr_enable` | `0` |
+| `/sys/module/perfmgr/parameters/perfmgr_enable` | `0` |
+| `/sys/module/perfmgr_policy/parameters/perfmgr_enable` | `0` |
+| `/sys/module/perfmgr_mtk/parameters/perfmgr_enable` | `0` |
+| `/sys/module/migt/parameters/glk_fbreak_enable` | `0` |
+| `/sys/module/migt/parameters/glk_disable` | `1` |
+| `/proc/game_opt/disable_cpufreq_limit` | `1` |
 
-```rust
-// menonaktifkan kernel panic (hanya pada node yang ada)
-for (path, value) in [
-    ("/proc/sys/kernel/panic", "0"),
-    ("/proc/sys/kernel/panic_on_oops", "0"),
-    ("/proc/sys/kernel/panic_on_warn", "0"),
-    ("/proc/sys/kernel/softlockup_panic", "0"),
-] {
-    if Path::new(path).exists() { fs::write(path, value)?; }
-}
-```
+Layanan vendor masih bisa menimpa setelan. Daemon memiliki pemeriksaan governor berkala terbatas yang dapat mengirim `VENDOR_CLOBBER` beserta daemon vendor yang terdeteksi. Diagnostik ini melaporkan ketidakcocokan yang diamati; hasilnya tidak membuktikan lock permanen terhadap semua penulis vendor.
 
-`apply_general_tweaks` juga mengatur parameter block-I/O per `/sys/block/*/queue` (`iostats=0`, `add_random=0`, `read_ahead_kb=32`, `nr_requests=32`), memilih algoritma TCP congestion control terbaik yang tersedia (`bbr3 → bbr2 → bbrplus → bbr → westwood → cubic`), menerapkan parameter memori virtual/scheduler, serta menonaktifkan modul "assist" bawaan vendor.
+## Pemulihan
 
-## Aksi Melalui Android — Aktuator Native Binder
-
-Pengaturan sistem di tingkat framework tidak dapat diubah hanya melalui node `/sys` atau `/proc` karena dikelola langsung oleh service sistem Android (`notification`, `display`, `wifi`, `activity_task`). Auriya berinteraksi langsung dengan service ini via **Native Binder IPC** (`src/platform/binder/actuators.rs`), mengeliminasi service perantara dan penulisan file disk:
-
-- **Do Not Disturb (DnD)**: Menjalankan RPC Binder `INotificationManager.setInterruptionFilter` (`1` = `INTERRUPTION_FILTER_ALL` untuk memulihkan notifikasi normal; `2` = `INTERRUPTION_FILTER_PRIORITY` saat bermain game).
-- **Refresh Rate**: Menjalankan konfigurasi display `IDisplayManager` via Binder RPC, dengan fallback otomatis ke perintah `settings put system min_refresh_rate` / `peak_refresh_rate`.
-- **Lock Wi-Fi Latensi Rendah**: Memanggil `IWifiManager.acquireWifiLock` dengan mode `WIFI_MODE_FULL_LOW_LATENCY` (`4`) saat sesi game aktif, mencegah power-saving throttling dan packet coalescing pada Wi-Fi agar ping stabil.
-- **Deteksi Jendela Mengambang (Floating Window)**: Mengueri `IActivityTaskManager.getAllRootTaskInfos` untuk mendeteksi apakah game yang aktif berjalan dalam mode freeform atau picture-in-picture, membatasi target frame ke 30 FPS untuk menghemat daya.
-
-Seluruh panggilan RPC Binder berjalan langsung di dalam memori tanpa penulisan disk, menghasilkan kecepatan eksekusi sub-milidetik.
-
-## Deteksi SoC
-
-Hook vendor mendeteksi chipset perangkat dan menyimpannya di `OnceLock` (`vendor/detect.rs`, `detect_soc`). Pengecekan memeriksa awalan `ro.board.platform` (`mt`/`k6` → MediaTek; `sm`/`sdm`/`msm`/`apq` → Snapdragon; `exynos`; `ud710`/`ums` → Unisoc; `gs` → Tensor), lalu substring `ro.hardware`, dan probe sistem file (`/proc/ppm` → MediaTek, `/sys/class/kgsl/kgsl-3d0` → Snapdragon).
-
-## Penguncian Vendor (Vendor Lock)
-
-Pada banyak perangkat, service bawaan vendor (seperti "perfmgr" atau game turbo) terus-menerus menimpa setelan CPU/GPU yang diatur oleh Auriya dalam hitungan milidetik. `VendorLock` menetralkan hal ini dengan mengunci sakelar vendor secara **read-only melalui bind mount** (`vendor_lock.rs`, `lock_all`):
-
-Untuk setiap jalur yang ada di `VENDOR_PATHS`: menyimpan nilai saat ini, menulis nilai nonaktif (`0` atau `1`), mengubah izin file (`chmod 0444`), lalu melakukan **bind-mount** file milik Auriya di atasnya (`MS_BIND | MS_REC`). Dengan demikian, bahkan proses root lain yang mencoba menulis hanya akan mengenai overlay tersebut. Fungsi `unlock_all` melepaskan unmount, memulihkan izin file, dan mengembalikan nilai aslinya.
-
-Daftar jalur yang dikunci (`VENDOR_PATHS`):
-
-```text
-/sys/module/mtk_fpsgo/parameters/perfmgr_enable      → 0
-/sys/module/perfmgr/parameters/perfmgr_enable        → 0
-/sys/module/perfmgr_policy/parameters/perfmgr_enable → 0
-/sys/module/perfmgr_mtk/parameters/perfmgr_enable    → 0
-/sys/module/migt/parameters/glk_fbreak_enable        → 0
-/sys/module/migt/parameters/glk_disable              → 1
-/proc/game_opt/disable_cpufreq_limit                 → 1
-```
-
-Penguncian dilakukan saat memasuki sesi game dan dibuka kembali saat keluar (lihat [Penjadwal profil](/id/internals/profile-scheduler/#memasuki-game-yang-ada-di-whitelist)).
+Keluar sesi dan shutdown bersih melepas kontrol game yang didukung, memulihkan batas frekuensi serta termal yang dilacak, lalu mengembalikan setelan sesuai profil. Penghentian paksa bisa memotong urutan tersebut. Simpan diagnostik sebelum restart ketika menyelidiki pemulihan yang tidak selesai.

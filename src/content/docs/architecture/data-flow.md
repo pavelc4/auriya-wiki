@@ -1,81 +1,54 @@
 ---
-title: "Data Flow"
+title: "Data flow"
+description: "Control requests, foreground events, configuration reloads, and telemetry sampling."
 ---
-Auriya organizes runtime data flow into two distinct streams: **control commands** (client requests to adjust profiles, tuning, or state) and **telemetry streaming** (real-time hardware metrics and frame statistics). All interactions flow with zero disk overhead through Native Binder IPC and a dedicated Unix domain socket.
 
-## End-to-End System Flow
+## Control requests
 
-```mermaid
-flowchart TD
-    subgraph Client ["Client Plane"]
-        app["Manager App (Jetpack Compose)<br/><code>dev.auriya.app</code>"]
-        ctl["Control CLI<br/><code>auriyactl</code>"]
-    end
-
-    sock["Unix Domain Socket<br/><code>/dev/socket/auriya.sock</code>"]
-
-    subgraph Daemon ["Auriya Rust Daemon (aarch64)"]
-        ipc["IPC Server & Command Dispatcher"]
-        pipeline["Pipeline (Ingest -> Decide -> Apply)"]
-        fas["FAS Controller & FrameBuffer"]
-        binder["Native Binder (rsbinder)"]
-    end
-
-    subgraph AndroidOS ["Android OS & Kernel"]
-        fw["Android System Services<br/><code>IActivityManager</code> · <code>INotificationManager</code> · <code>IWifiManager</code>"]
-        kernel["Kernel Sysfs & Procfs<br/><code>/proc/stat</code> · <code>/sys/class/thermal</code> · <code>/sys/devices/system/cpu</code>"]
-    end
-
-    app <-->|"GET_STATS / SET_PROFILE"| sock
-    ctl <-->|"Commands & Dumps"| sock
-    sock <-->|"JSON Request / ApiResponse<T>"| ipc
-    ipc --> pipeline
-
-    fw -->|"onForegroundActivitiesChanged (Callback)"| binder
-    binder -->|"Event Stream (mpsc)"| pipeline
-    pipeline -->|"RPC: DnD / Refresh Rate / Wi-Fi Lock"| fw
-
-    pipeline --> fas
-    fas -->|"Governors / Frequency Ceilings / Devfreq"| kernel
-    kernel -->|"Readings: Clocks / CPU Load / Temperatures"| pipeline
-```
-
-## Communication Channels
-
-| Channel | Protocol / Medium | Direction | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Unix Domain Socket** | Line-delimited JSON (`/dev/socket/auriya.sock`) | Bidirectional | Client-to-daemon communication: status polling (`GET_STATS`), profile changes, process injection, and debugging. |
-| **Native Binder IPC** | Native Android IPC via `rsbinder` (`/dev/binder`) | Bidirectional | Direct framework communication: receiving foreground lifecycle events (`IActivityManager`) and setting DnD, refresh rate, and Wi-Fi locks. |
-| **Kernel Sysfs & Procfs** | File descriptor I/O (`/proc`, `/sys`) | Bidirectional | Modulating CPU/GPU governors, reading per-core frequencies, CPU utilization, and thermal zone temperatures. |
-| **Config Inotify** | Linux `inotify` watchers | One-way (Disk $\rightarrow$ Daemon) | Instant reload of `settings.toml` and `gamelist.toml` on file modification. |
-
-## Boot Sequence (Cold Start)
-
-The cold-start sequence initializes the daemon directly upon Android boot completion:
+The manager and CLI connect to `/dev/socket/auriya.sock`. The server greets each connection with `OK AURIYA IPC`. Requests are newline-terminated text such as `STATUS` or `GET_STATS`. Replies depend on the command: plain text for status and acknowledgements, JSON for structured data.
 
 ```mermaid
-flowchart TD
-    boot([Android sys.boot_completed]) --> svc["module/service.sh"]
-    svc --> c1["Stop stale daemon instances"]
-    svc --> c2["Remove stale /dev/socket/auriya.sock"]
-    svc --> c3["Execute auriya binary with --settings and --gamelist"]
-
-    c3 --> d1["Load settings.toml & gamelist.toml"]
-    d1 --> d2["Initialize DmesgLogger to /data/adb/auriya/daemon.log"]
-    d2 --> d3["Connect BinderClient to Android servicemanager"]
-    d3 --> d4["Register ProcessObserver with IActivityManager"]
-    d4 --> d5["Bind /dev/socket/auriya.sock"]
-    d5 --> d6["Start configuration inotify watchers"]
-    d6 --> loop([Enter Tokio event loop])
+sequenceDiagram
+    accTitle: One stats request
+    accDescr: A client receives the greeting, sends GET_STATS, reads the JSON envelope, and closes the connection with QUIT.
+    participant C as Client
+    participant I as IPC handler
+    participant S as Shared state
+    I->>C: OK AURIYA IPC
+    C->>I: GET_STATS
+    I->>S: Read published state and frame stats
+    S-->>I: Snapshot inputs
+    I-->>C: ApiResponse containing StatsSnapshot
+    C->>I: QUIT
+    I-->>C: BYE
 ```
 
-## Lifecycle & Telemetry Flow
+`GET_STATS` builds a response using published CPU/GPU/thermal state, battery data, and FPS sources. `STREAM_STATS` creates its own telemetry collector and samples at the requested interval. The two paths have different sampling cadence; increasing client frequency does not speed up the daemon policy timer.
 
-When an application moves to the foreground:
-1. **Event Ingestion**: `IActivityManager` invokes the native Rust callback `ProcessObserver::onForegroundActivitiesChanged`.
-2. **Channel Dispatch**: The callback pushes a `ForegroundChanged(package, pid)` event into Tokio's asynchronous `event_tx` channel.
-3. **Pipeline Evaluation**: The pipeline's `decide` step matches the package against `gamelist.toml`.
-4. **Hardware Application**:
-   - If the package is a registered game, the daemon sets the target profile (Performance/Fast), configures frequency ceilings, acquires the low-latency Wi-Fi lock, activates Priority DnD via `INotificationManager`, and switches the display refresh rate via `IDisplayManager`.
-   - If the package is not registered, the daemon restores default balanced governors and releases game-specific overrides.
-5. **Telemetry Aggregation**: The daemon aggregates CPU, GPU, thermal, battery, and FAS frame stats into the standardized `ApiResponse<Stats>` JSON payload, which is served immediately to the Compose Manager App and floating overlay HUD.
+## Foreground events and policy
+
+`ProcessObserver` receives Android foreground and process-death callbacks. `engine/loop.rs` resolves package/PID information, updates `SystemStatusCache`, and triggers a tick. Blocking package resolution is dispatched with `spawn_blocking`.
+
+The pipeline reads power state and foreground identity, validates package processes, evaluates `PolicyEngine`, then applies its decision. Game entry can attach Kala probes, apply a profile, and queue supported Binder actions. PID exit, switching apps, and suspension lead to cleanup or a new policy decision.
+
+Two event types have separate roles. Binder `ProcessEvent` travels on the observer channel. Internal `DaemonEvent` carries `PidExited`, `ForegroundChanged { pid, uid, foreground }`, or `ModuleUpdate`. It does not carry a resolved package string in that foreground variant.
+
+## Telemetry publication
+
+Each daemon tick invalidates its cached FPS sample. The first consumer reads `FpsMeter`; later consumers reuse the result. `publish_telemetry` writes current session fields, then starts one blocking hardware collection job if the screen is awake and no previous job is running. That job publishes CPU/GPU/thermal snapshots and can add process GPU memory.
+
+`STREAM_STATS` uses a separate `TelemetryHub`, primes it before streaming, and skips missed timer ticks. Its loop samples hardware directly. This is distinct from the background worker used to publish daemon tick telemetry.
+
+## Configuration and persistence
+
+| Data | Path through the system |
+| --- | --- |
+| Global settings | App or file edit, `settings.toml`, config watcher, `Daemon::reload_settings` |
+| Game profiles | App/file edit or supported IPC mutation, `gamelist.toml`, shared `Arc<GameList>`, whitelist rebuild |
+| Blacklist | `blacklist.toml` and its configuration handling; see [blacklist reference](/reference/blacklist/) |
+| Live stats | Runtime state and collectors, `StatsSnapshot`, JSON socket response |
+| Recordings | App consumes stats and stores recording data in its own storage |
+
+The repository templates live in `toml/`. Installation seeds `/data/adb/.config/auriya/` without overwriting existing files. Game-list saves write a temporary file and rename it. Logs and diagnostics also use disk, so socket transport should not be described as a system-wide absence of disk I/O.
+
+Sources: `src/daemon/engine/loop.rs`, `src/daemon/engine/mod.rs`, `src/daemon/pipeline/`, `src/daemon/context/telemetry.rs`, and `src/daemon/ipc/handlers.rs`. See [the IPC protocol](/internals/ipc-protocol/) and [telemetry reference](/reference/stats-api/) for wire details.

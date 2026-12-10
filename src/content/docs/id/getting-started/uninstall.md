@@ -1,29 +1,18 @@
 ---
-title: "Penghapusan (Uninstall)"
+title: "Menghapus Auriya"
+description: "Menghapus modul dan menyimpan konfigurasi atau diagnostik yang masih dibutuhkan."
 ---
-Hapus modul Auriya melalui daftar modul manajer root Anda (Magisk / KernelSU / APatch) — tandai modul untuk dihapus lalu lakukan reboot perangkat. Skrip `uninstall.sh` milik modul akan membersihkan seluruh file secara otomatis.
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke [`module/uninstall.sh`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/module/uninstall.sh) pada commit `10fe7c6`.
-:::
+## Sebelum menghapus
 
-## Urutan Tindakan yang Dijalankan `uninstall.sh`
+Ekspor rekaman yang ingin disimpan dan cadangkan konfigurasi jika perlu. Penghapusan menghapus `/data/adb/.config/auriya/`, `/data/adb/auriya/`, serta aplikasi manajer. Periksa file ekspor di luar lokasi tersebut secara terpisah.
 
-1. **Menghentikan Daemon** — Mengirim sinyal `SIGTERM` ke binary `auriya`, menunggu hingga 5 detik, lalu mengirim `SIGKILL` jika diperlukan.
-2. **Menghentikan dan Menghapus Paket Aplikasi Manajer** — Menjalankan `am force-stop` kemudian `pm uninstall` untuk `dev.auriya.app` dan `dev.auriya.app.debug`.
-3. **Menghapus Data Runtime & Konfigurasi**:
-   - Socket IPC `/dev/socket/auriya.sock`
-   - Direktori konfigurasi `/data/adb/.config/auriya` — **seluruh konfigurasi**, termasuk `settings.toml` dan `gamelist.toml`
-   - Direktori log `/data/adb/auriya`
-   - Symlink KernelSU/APatch (`/data/adb/ksu/bin/*`, `/data/adb/ap/bin/*`)
-4. **Hitung Mundur Aman** — Memberikan jeda waktu beberapa detik agar Android menyelesaikan penghapusan paket sebelum muncul pesan "Safe to reboot".
+## Hapus lewat root manager
 
-Direktori modul fisik (`/data/adb/modules/auriya`) dihapus oleh manajer root setelah proses reboot selesai.
+Tandai Auriya untuk dihapus di Magisk, KernelSU, atau APatch lalu ikuti petunjuk reboot dari manajer tersebut. `service.sh` memeriksa penanda penghapusan setelah boot Android dan dapat menjalankan `uninstall.sh`.
 
-:::warning Konfigurasi Anda Akan Dihapus
-Langkah 4 menghapus `/data/adb/.config/auriya` secara menyeluruh. Jika Anda ingin menyimpan file `settings.toml` / `gamelist.toml`, buat cadangan (backup) **sebelum** melakukan uninstall.
-:::
+Skrip penghapusan menghentikan daemon dengan TERM, menunggu hingga lima detik, lalu memakai KILL jika perlu. Skrip menghentikan paksa dan mencoba menghapus paket manajer release/debug, menghapus soket serta direktori konfigurasi/log, menghapus symlink biner Auriya pada KernelSU/APatch, dan membersihkan file sementara yang sesuai.
 
-## Jangan Reboot Terlalu Cepat
+Skrip mencoba beberapa format penghapusan PackageManager secara berurutan. Skrip tidak memiliki loop tiga percobaan dengan batas waktu. Jika output pembersihan terlihat, tunggu `Auriya uninstall complete. Safe to reboot.` sebelum reboot lagi.
 
-`pm uninstall` berjalan secara asynchronous di latar belakang Android. Me-reboot perangkat saat proses uninstaller sedang berjalan dapat menyebabkan paket aplikasi tertinggal dalam kondisi setengah terhapus. Tunggu hingga pesan **"Auriya uninstall complete. Safe to reboot."** muncul sebelum me-reboot ponsel Anda.
+Lihat `module/uninstall.sh` serta [siklus hidup modul](/id/architecture/module-lifecycle/) untuk perilaku sumbernya.

@@ -1,75 +1,44 @@
 ---
-title: "Penjadwal Profil"
+title: "Penjadwal profil"
+description: "Urutan kebijakan, masuk sesi game, aksi FAS, dan pembersihan."
 ---
-Penjadwal (Profile Scheduler) adalah inti logika keputusan daemon: satu kali pada setiap tick, ia menentukan profil performa mana yang harus aktif pada perangkat dan menerapkannya. Halaman ini mendokumentasikan fungsi keputusan; untuk gambaran **tingkat sistem** dan tabel yang menjelaskan apa yang ditulis oleh setiap profil, lihat [Ringkasan arsitektur](/id/architecture/overview/#alur-pengambilan-keputusan-profil).
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke Auriya v2.2.0:
-[`src/daemon/pipeline/`](https://github.com/pavelc4/auriya/tree/main/src/daemon/pipeline/) ([`decide.rs`](https://github.com/pavelc4/auriya/blob/main/src/daemon/pipeline/decide.rs), [`apply.rs`](https://github.com/pavelc4/auriya/blob/main/src/daemon/pipeline/apply.rs))
-dan
-[`src/daemon/engine/`](https://github.com/pavelc4/auriya/tree/main/src/daemon/engine/).
-:::
+`Daemon::decide` menyusun `SystemSnapshot` dan `PolicyContext`, lalu memanggil `PolicyEngine::evaluate` di `src/core/policy/mod.rs`. `Daemon::apply` menjalankan keputusan tersebut di `src/daemon/pipeline/apply.rs`.
 
-## Urutan Pengambilan Keputusan
+## Urutan keputusan
 
-Pipeline orkestrasi di `src/daemon/pipeline/` (`decide.rs` dan `apply.rs`) mengevaluasi kondisi berdasarkan **urutan prioritas yang ketat**; percabangan pertama yang cocok akan dieksekusi dan cabang di bawahnya tidak akan dijalankan:
+| Kondisi | Keputusan |
+| --- | --- |
+| Layar mati | `Powersave` |
+| Tidak ada paket aktif | `NoForeground` |
+| Penghemat baterai aktif dan paket tidak terdaftar | `Powersave` |
+| Paket sama, proses valid, terdaftar, FAS aktif dan tersedia | `SameAppFas` |
+| Paket sama dan proses valid, tanpa kelayakan FAS | `SameAppMonitor` |
+| Paket game baru atau perlu divalidasi ulang dengan PID aktif | `EnterGame` |
+| Paket tidak terdaftar, atau game tanpa PID yang bisa dipakai | `NonWhitelisted` |
 
-```mermaid
-flowchart TD
-    tick([Tick Dijalankan]) --> branch1{"1. Layar MATI atau<br/>Penghemat Baterai AKTIF?"}
-    branch1 -->|ya| act1["POWERSAVE + Low ceiling<br/>+ lepas eBPF + nonaktifkan game DnD"]
-    branch1 -->|tidak| branch2{"2. Override foreground IPC<br/>(INJECT) ada?"}
+Layar mati selalu diprioritaskan. Penghemat baterai memiliki pengecualian untuk whitelist. Override aplikasi aktif dipilih pada tahap ingest sebelum kebijakan ini berjalan. Saat layar menyala kembali, paket sebelumnya dianggap kosong agar proses masuk game bisa dijalankan lagi.
 
-    branch2 -->|ya| act2["Perlakukan paket inject sebagai foreground"]
-    branch2 -->|tidak| branch3{"3. Native Binder melaporkan<br/>paket yang fokus?"}
+## Memasuki game
 
-    branch3 -->|tidak| act3["Mode default<br/>+ bersihkan status khusus game"]
-    branch3 -->|ya| branch4{"4. Paket sama &<br/>PID yang dilacak hidup?"}
+Mode game default adalah Performance. Jalur apply mengenali powersave, balance, dan fast beserta aliasnya; nilai yang tidak dikenal juga menjadi Performance. Governor game yang kosong memakai governor balance. DnD efektif memerlukan sakelar global dan per game.
 
-    branch4 -->|ya| act4["Jalur cepat: FAS menyesuaikan jika ada;<br/>Profil TIDAK ditulis ulang"]
-    branch4 -->|tidak| branch5{"5. Paket ada di whitelist?"}
+Proses masuk membuat status sesi diagnostik, mengunci kontrol vendor yang didukung, menerapkan preset termal, mengatur paket/target FAS, lalu mengantrekan notifikasi game dan mode GameManager. Penerapan profil memakai worker blocking. Perubahan refresh rate, pemasangan eBPF, sakelar Wi-Fi/status bar/touch/daya, getaran, dan rotasi mengikuti konfigurasi serta pemeriksaan dukungannya.
 
-    branch5 -->|ya| val_pid{"Validasi PID terhadap /proc"}
-    val_pid -->|valid| act5["Masuk / perbarui sesi game"]
-    val_pid -->|tidak valid| act3
+Antrean aktuator memproses perintah Binder yang diterima secara berurutan. Perintah baru bisa dilewati jika antrean penuh. Karena itu, permintaan refresh rate dalam antrean adalah status yang diminta, bukan hasil pembacaan layar yang sudah dikonfirmasi.
 
-    branch5 -->|tidak| act6["6. Mode default<br/>+ bersihkan status khusus game"]
-```
+## Penyesuaian FAS
 
-Pemeriksaan layar mati / penghemat baterai dilakukan pertama kali tanpa syarat, sehingga selalu diprioritaskan bahkan saat game masih berada di latar depan.
+Untuk game yang masih aktif dan memenuhi syarat, `run_fas_pipeline` memilih target serta tuning profil saat ini, menyelaraskan probe, lalu menjalankan controller. `BoostGpu`, `BoostCpu`, dan `BoostBalanced` memakai helper profil masing-masing. `Maintain` tidak mengubah penskalaan. `Reduce` mengarah kembali ke profil default runtime.
 
-## Perlindungan Idempotensi (Idempotence Guard)
+Controller memakai perhitungan kontrol proporsional di `src/core/fas/compute.rs`; implementasinya belum berupa controller PID lengkap. Helper frekuensi, governor, dan vendor menentukan efek nyata pada perangkat.
 
-Profil hanya diterapkan (ulang) jika profil target berbeda dari yang sedang aktif di kernel (`if last.profile_mode != Some(target_mode)` pada `apply.rs`). Oleh karena itu, tick yang berjalan berulang kali dalam kondisi kondisi stabil **tidak** menulis ulang node kernel — tick tanpa perubahan status tidak akan melakukan penulisan I/O perangkat.
+## Keluar atau menangguhkan sesi
 
-## Memasuki Game yang Ada di Whitelist
+Pembersihan melepas aksi game, probe, lock vendor, override layar, dan pelacakan proses sesuai keputusan. Saat layar mati, daemon mengirim event keluar game dan mengakhiri sesi diagnostik. Layar yang menyala kembali memicu masuk sesi untuk game aktif. Event loop serta timer dijelaskan di [arsitektur](/id/architecture/overview/).
 
-Saat cabang 5 memvalidasi PID yang hidup, `apply_enter_game` (`apply.rs`) menjalankan inisialisasi sesi game:
-1. **Resolusi Mode**: Bersifat case-insensitive dengan default Performance. `powersave` → Powersave, `balance` → Balance, `fast` → Fast, **nilai lain atau tidak diisi → Performance** (`decide.rs`).
-2. **Fallback Governor**: Jika `cpu_governor` per-game kosong, sistem menggunakan `balance_governor` global (`apply.rs`).
-3. **Batas Frekuensi (Ceiling)**: Jika format `ceiling` tidak dapat diparsing, sistem mengabaikannya tanpa error (`apply.rs`).
-4. **Refresh Rate**: Hanya diminta jika berbeda dari refresh rate yang sedang aktif (`apply.rs`), dan dilepaskan (meminta `0`) saat keluar dari sesi game.
+Pemeriksaan profil mencegah sebagian penulisan berulang, tetapi tick yang stabil tetap bisa membaca file, memublikasikan status, atau menjalankan pekerjaan lain. Profil yang tidak berubah belum berarti I/O atau penggunaan CPU nol.
 
-Tabel tindakan yang ditulis setiap profil dapat dilihat di [Ringkasan arsitektur → Perubahan statis setiap profil](/id/architecture/overview/#perubahan-yang-dilakukan-oleh-setiap-profil-statis).
+## Error dan diagnostik
 
-## Penyesuaian FAS dalam Sesi Game
-
-Pada jalur cepat (cabang 4), jika FAS aktif, algoritma membaca stream frame Kala dan memilih satu aksi penskalaan per tick (`BoostGpu`, `BoostCpu`, `BoostBalanced`, `Maintain`, `Reduce`). Rincian pemetaan aksi FAS dijelaskan di [Ringkasan arsitektur → Penyesuaian Dinamis FAS](/id/architecture/overview/#penyesuaian-dinamis-fas-pada-game-yang-sama).
-
-## Keluar dari Game / Tanpa Foreground
-
-Fungsi pembersihan (`apply_balance_and_clear`, `apply.rs`) menerapkan `daemon.default_mode` jika berbeda dari mode saat ini, memulihkan batas frekuensi default, melepas eBPF, mengembalikan mode notifikasi normal (DnD All), melepas override refresh rate (meminta `0`), membuka kunci kontrol vendor, dan menghapus pelacak PID.
-
-## File `current_profile`
-
-Setiap kali profil berganti, daemon menulis digit identifikasi ke `/data/adb/.config/auriya/current_profile` (`status_file.rs`):
-- `1` → Performance
-- `2` → Balance
-- `3` → Powersave
-- `4` → Fast
-
-File ini disediakan untuk kompatibilitas script eksternal dan bukan status utama UI (status utama diperoleh via IPC).
-
-## Penanganan Error
-
-Kegagalan penerapan profil dicatat ke log error dan membiarkan `last.profile_mode` tidak berubah agar tick berikutnya mencoba kembali (`apply.rs`). Error tidak menghentikan loop event daemon.
+Kegagalan profil dicatat dengan konteks diagnostik. Error tick ditangani tanpa menghentikan event loop, dengan jeda pencatatan 30 detik untuk error identik yang berulang. Lihat [debugging](/id/development/debugging/) untuk diagnostik watchdog, DropBox, dan dukungan perangkat.

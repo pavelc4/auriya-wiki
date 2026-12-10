@@ -1,117 +1,62 @@
 ---
-title: "Ikhtisar Arsitektur"
+title: "Ikhtisar arsitektur"
+description: "Pembagian kerja dan status antara daemon, aplikasi manajer, dan CLI Auriya."
 ---
-Auriya adalah sistem optimasi performa Android berbasis root yang terdiri dari dua bidang runtime utama: aplikasi manager modern berbasis Jetpack Compose dan daemon Rust `aarch64`. Daemon berkomunikasi langsung dengan antarmuka kernel (`/proc`, `/sys`) serta layanan sistem Android via **Native Binder IPC** (`rsbinder`), menghasilkan eksekusi scheduling real-time dan aliran telemetri instan tanpa I/O disk.
+
+Auriya 2.2.2 menjalankan daemon Rust sebagai root di Android 13 atau lebih baru. Aplikasi manajer Compose dan `auriyactl` menjadi klien daemon. Modul menyalakannya saat boot, jadi profil otomatis tetap berjalan ketika aplikasi ditutup.
 
 ```mermaid
 flowchart TD
-    app["Android Manager (Jetpack Compose)"]
-    cli["Control CLI (auriyactl)"]
-    daemon["Auriya Rust Daemon (auriya)"]
-
-    subgraph rust_daemon ["Arsitektur Internal Daemon"]
-        binder["Native Binder Layer (IActivityManager, INotificationManager, dll.)"]
-        fas["FAS Engine (FrameBuffer, BottleneckDetector)"]
-        sched["Profile Pipeline (Ingest, Decide, Apply)"]
-        tweaks["System Tweak Layer (CPU, GPU, Thermal, Kernel)"]
-    end
-
-    kernel["/proc & /sys & /dev/binder"]
-
-    app <-->|Unix Domain Socket /dev/socket/auriya.sock| daemon
-    cli <-->|Unix Domain Socket| daemon
-    daemon --> binder
-    binder <-->|Direct RPC| kernel
-    daemon --> fas
-    fas --> sched
-    sched --> tweaks
-    tweaks --> kernel
+    accTitle: Komponen runtime Auriya
+    accDescr: Aplikasi manajer dan CLI mengirim perintah teks ke soket Unix. Daemon mengevaluasi kebijakan, mengantrekan aksi Binder, dan mengumpulkan telemetri lewat worker blocking.
+    app["Manajer Compose"] <--> ipc["Soket Unix dan handler IPC"]
+    cli["auriyactl"] <--> ipc
+    ipc <--> state["DaemonContext dan CurrentState"]
+    events["Event proses, layar, suhu, dan file"] --> engine["Event loop daemon"]
+    engine --> policy["Ingest, decide, apply"]
+    policy --> fas["FAS dan aksi profil"]
+    policy --> actuator["Thread aktuator FIFO"]
+    actuator --> binder["Layanan Binder Android"]
+    fas --> kernel["Antarmuka kernel"]
+    engine --> collector["Worker telemetri blocking"]
+    collector --> state
+    kernel --> collector
 ```
 
-Aplikasi manager mengelola konfigurasi pengguna, tampilan overlay HUD interaktif, dan grafik benchmark. Daemon Rust mengelola pemantauan sistem jangka panjang, penjadwalan frame-aware, telemetri real-time, dan modulasi hardware. Biner CLI `auriyactl` menyediakan antarmuka terminal untuk kontrol dan automasi.
+## Pembagian tanggung jawab
 
-## Alur Eksekusi Biner
+| Komponen | Tanggung jawab | Sumber |
+| --- | --- | --- |
+| Daemon | Pelacakan aplikasi aktif, kebijakan, sesi game, perubahan perangkat, dan IPC | `src/daemon/` |
+| Aplikasi manajer | Layar konfigurasi, HUD, rekaman sesi, dan preferensi aplikasi | `android/app/` |
+| Paket Shared Kotlin | Model konfigurasi dan parser TOML di dalam modul aplikasi | `android/app/src/main/kotlin/dev/auriya/shared/` |
+| CLI | Perintah terminal, pemantauan, dan diagnostik | `src/cli/` |
+| Modul root | Instalasi, startup saat boot, dan penghapusan | `module/` |
 
-Modul yang terpasang tidak menjalankan daemon melalui aplikasi Android. Saat boot, script `module/service.sh` menunggu sinyal Android `sys.boot_completed`, menghentikan sisa proses daemon lama, menghapus file soket lama, dan mengeksekusi `/data/adb/modules/auriya/system/bin/auriya` dengan path konfigurasi settings dan gamelist. Log output dicatat langsung ke file `/data/adb/auriya/daemon.log` melalui engine logger dmesg zero-allocation.
+`src/core/` memuat konfigurasi, kebijakan, pemrosesan frame, telemetri, dan logika profil. `src/platform/` memuat adapter Binder, CPU/GPU, suhu, dan vendor. Beberapa modul core saat ini memanggil helper platform, termasuk penerapan profil dan penyusunan statistik. Pembagian direktori ini menunjukkan tanggung jawab; pemisahan domain murni belum diterapkan di seluruh kode.
 
-```mermaid
-flowchart TD
-    boot([Android boot selesai]) --> svc["module/service.sh"]
-    svc --> c1["Hentikan proses lama auriya"]
-    svc --> c2["Hapus file soket /dev/socket/auriya.sock lama"]
-    svc --> c3["Jalankan daemon auriya dengan --settings dan --gamelist"]
-    c3 --> wait_ready{"Cek kesiapan proses & soket<br/>(≤ 5s batas waktu)"}
-    wait_ready -->|ready| running([Daemon Berjalan])
-    wait_ready -->|timeout| fallback["Catat error dan keluar"]
+## Event loop dan pekerjaan blocking
 
-    running --> d1["Muat settings.toml & gamelist.toml"]
-    running --> d2["Inisialisasi DmesgLogger zero-allocation"]
-    running --> d3["Inisialisasi Native BinderClient & ProcessObserver"]
-    running --> d4["Buka /dev/socket/auriya.sock"]
-    running --> d5["Mulai watcher inotify konfigurasi"]
-    running --> d6["Masuk ke event loop Tokio"]
-```
+`src/main.rs` memakai `#[tokio::main]`, yang memilih runtime Tokio multithread. `src/daemon/engine/loop.rs` menjalankan loop utama `tokio::select!`. Setiap tick memanggil `ingest`, `decide`, lalu `apply`. Tahap apply menjalankan FAS saat diminta oleh kebijakan.
 
-## Siklus Pipeline Terstruktur
+Event loop juga bangun saat menerima callback Binder, keluarnya PID, event layar dan suhu, perubahan konfigurasi, pembaruan modul, atau sinyal terminasi.
 
-Event loop daemon dijalankan oleh runtime Tokio single-thread dengan pemisahan tahapan pipeline `ingest -> decide -> apply -> fas_tick`:
+| Kondisi | Jeda timer |
+| --- | --- |
+| Game aktif | 500 ms |
+| Pemakaian biasa | `daemon.check_interval_ms`, bawaan 2000 ms dan dibatasi minimal 100 ms |
+| Layar mati atau penghemat baterai aktif | 2000 ms |
 
-| Sumber Event | Hasil Eksekusi |
-| :--- | :--- |
-| **Callback ProcessObserver** | `IActivityManager` mendeteksi perpindahan aplikasi ke foreground (`onForegroundActivitiesChanged`); evaluasi profil dilakukan seketika tanpa polling. |
-| **Timer Tick Berkala** | 500 ms saat sesi game aktif; 5 detik pada desktop normal (Balance); 10 detik saat layar mati (`IPowerManager.isInteractive() == false`). |
-| **Inotify Settings / Gamelist** | Konfigurasi dimuat ulang secara otomatis saat file TOML disimpan; aturan profil dan governor diperbarui langsung. |
-| **Request Unix Domain Socket** | Perintah client (`GET_STATS`, `SET_PROFILE`, `INJECT_APP`) diproses dan dibalas dengan amplop JSON terstandarisasi. |
-| **SIGINT / SIGTERM** | Shutdown aman: melepas lock hardware, mereset limit frekuensi, memutus observer, dan menutup soket. |
+Angka ini adalah jeda timer antariterasi, bukan jaminan periode sampel. Event bisa memicu tick lebih cepat, dan pemrosesan tetap memerlukan waktu.
 
-## Alur Pengambilan Keputusan Profil
+`publish_telemetry` memperbarui status sesi, lalu menjadwalkan pembacaan CPU/GPU/suhu lewat `spawn_blocking`. Flag atomik membatasi pekerjaan ini menjadi satu pada satu waktu. Tick saat layar mati melewati pembacaan tersebut. FPS dibaca paling banyak sekali per tick daemon dan hasilnya dipakai bersama. Pembaca daftar game berbagi snapshot `Arc<GameList>` sehingga setiap tick tidak perlu menyalin semua entri.
 
-Pipeline profil mengevaluasi kondisi sistem dan identitas aplikasi secara berurutan:
+`src/daemon/pipeline/actuator.rs` mengantrekan aksi Binder ke thread khusus. Perintah yang diterima diproses sesuai urutan FIFO. Antrean menampung 64 perintah; jika penuh atau tertutup, perintah baru dilewati dan peringatan dicatat. Masuknya aksi ke antrean belum membuktikan bahwa Android berhasil menerapkannya.
 
-```mermaid
-flowchart TD
-    tick([Pipeline Tick Berjalan]) --> check_screen{"Layar Mati atau<br/>Penghemat Baterai Aktif?"}
-    check_screen -->|ya| p_powersave["POWERSAVE + Frekuensi Rendah<br/>+ Kembalikan Notifikasi Normal"]
-    check_screen -->|tidak| check_fg{"Paket foreground<br/>terdaftar di gamelist.toml?"}
+## Profil dan kontrol frame
 
-    check_fg -->|tidak| default_mode["Terapkan mode default (Balance)<br/>+ Lepas konfigurasi game"]
-    check_fg -->|ya| check_same{"Paket sama &<br/>PID masih hidup?"}
+Mode yang tersedia adalah `powersave`, `balance`, `performance`, dan `fast`. Layar mati selalu memilih powersave. Penghemat baterai memilih powersave untuk aplikasi aktif yang tidak terdaftar; game terdaftar mengikuti kebijakan game. Setelah layar menyala kembali, game aktif melewati proses masuk sesi lagi agar pengaturan game dapat dipulihkan.
 
-    check_same -->|ya| check_fas{"FAS aktif &<br/>target FPS disetel?"}
-    check_fas -->|ya| run_fas["Jalankan penyesuaian FAS (Controller tick)"]
-    check_fas -->|tidak| skip_reapply["Lewati penerapan ulang profil"]
+FAS memerlukan aliran eBPF Kala yang berfungsi. Pembaca FPS dapat memakai listener SurfaceFlinger lalu sysfs sebagai cadangan, jadi munculnya angka FPS belum membuktikan bahwa FAS aktif. Dukungan perangkat dan perilaku vendor menentukan aksi yang benar-benar diterapkan.
 
-    check_same -->|tidak| enter_game["Masuk Sesi Game<br/>1. Terapkan profil target (Performance/Fast)<br/>2. Set batas frekuensi CPU/GPU<br/>3. Ubah refresh rate layar<br/>4. Kunci Wi-Fi low-latency<br/>5. Set filter prioritas Jangan Ganggu (DnD)"]
-```
-
-### Mode Profil Statis
-
-Profil diterapkan berdasarkan definisi pada [`src/core/profile/`](https://github.com/pavelc4/auriya/blob/main/src/core/profile):
-
-| Profil | Aksi |
-| :--- | :--- |
-| **Fast** | Responsivitas maksimal: governor agresif, aktifkan CPU boost, nyalakan semua core CPU, optimasi vendor, devfreq GPU performa tinggi, optimasi antrean memori/IO, dan afinitas proses game. |
-| **Performance** | Gaming seimbang: governor performa, aktifkan CPU boost, optimasi Snapdragon/MediaTek, devfreq GPU mode performa, dan tuning latensi scheduler. |
-| **Balance** | Kondisi sistem normal: governor seimbang hemat daya, matikan CPU boost, devfreq GPU seimbang, kembalikan nilai default kernel memori dan storage. |
-| **Powersave** | Penghematan baterai: governor `powersave`, turunkan batas frekuensi maksimal, batasi GPU, dan perlambat tick scheduler background. |
-
-### Modulasi Dinamis FAS
-
-Saat berada dalam game dengan Frame-Aware Scheduling (FAS) aktif, `FasController` secara kontinu menghitung penyesuaian PID demi menjaga kestabilan frame rate tanpa memicu thermal throttle:
-
-| Aksi FAS | Efek yang Diterapkan |
-| :--- | :--- |
-| **BoostGpu** | Menaikkan level frekuensi GPU devfreq tanpa mengubah CPU. |
-| **BoostCpu** | Menaikkan frekuensi cluster CPU dan afinitas proses tanpa menaikkan GPU. |
-| **BoostBalanced** | Menaikkan frekuensi CPU dan GPU secara bersamaan. |
-| **Maintain** | Frekuensi saat ini mencukupi target FPS; tidak ada penulisan ke hardware. |
-| **Reduce** | Menurunkan frekuensi ke tingkat yang lebih hemat energi. |
-
-## Batasan Bidang Runtime
-
-- **Manager App (`android/app`)**: UI Jetpack Compose modern, tema M3 Monet dinamis, DataStore Preferences, model `@Immutable`, overlay HUD sub-pixel yang mulus, dan evaluasi riwayat sesi benchmark.
-- **Shared Kotlin (`android/shared`)**: Model data bersama, serialisasi, dan eksekusi root shell helper.
-- **Rust Daemon (`src/main.rs`, `src/daemon/`)**: Mesin event terpusat, orkestrasi pipeline (`ingest -> decide -> apply`), server Native Binder IPC, dan Unix domain socket handler.
-- **Platform Layer (`src/platform/`)**: Client Native Binder (`IActivityManager`, `INotificationManager`, dll.), kontrol cluster CPU, devfreq GPU, dan pembaca multi-sensor thermal.
-- **Core Domain Layer (`src/core/`)**: FAS (`FasController`, `BottleneckDetector`), state machine profil, parser TOML, dan engine logger zero-allocation.
-- **Control CLI (`src/cli/`, `src/bin/auriyactl.rs`)**: Client baris perintah mandiri yang berkomunikasi via `/dev/socket/auriya.sock`.
+Lihat [aliran data](/id/architecture/data-flow/) untuk transport dan pengambilan sampel, [komponen](/id/architecture/components/) untuk lokasi sumber, serta [penjadwalan profil](/id/internals/profile-scheduler/) untuk keputusan kebijakan.

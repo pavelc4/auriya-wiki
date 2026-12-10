@@ -1,158 +1,61 @@
 ---
-title: "Protokol Telemetri (GET_STATS)"
+title: "Protokol telemetri"
+description: "Transport statistik, nama field, jadwal sampel, dan batas penafsiran data."
 ---
-Auriya mengekspos telemetri perangkat keras dan statistik frame pacing secara real-time melalui `/dev/socket/auriya.sock`. Aplikasi manajer Jetpack Compose dan floating overlay HUD membaca stream ini untuk merender kartu metrik, grafik, serta rekaman sesi benchmark.
 
-:::info Standarisasi Envelope JSON
-Mulai v2.2.0, seluruh respons IPC dibungkus dalam format envelope standar `ApiResponse<T>` (`{"status":"ok","data":{...}}` atau `{"status":"error","message":"..."}`).
-:::
+`GET_STATS` dan `STREAM_STATS` mengembalikan JSON `ApiResponse<StatsSnapshot>` lewat `/dev/socket/auriya.sock`. Koneksi juga membawa sapaan serta penanda stream dalam teks biasa. Klien perlu membedakan baris tersebut dari JSON. Perintah IPC lain dapat mengembalikan teks biasa atau array JSON.
 
-## Transport & Akses
+## Transport
 
-| Parameter | Spesifikasi |
-| :--- | :--- |
-| **Perintah** | `GET_STATS` (alias `GETSTATS`) atau `STREAM_STATS [interval_ms]` |
-| **Transport** | Unix domain socket `/dev/socket/auriya.sock` (mode `0666`) |
-| **Format Respons** | String JSON satu baris dengan envelope `ApiResponse<StatsSnapshot>` |
-| **Performa** | Dihitung on-demand dengan zero-allocation buffer saat tidak ada client yang melakukan polling |
+| Permintaan | Perilaku |
+| --- | --- |
+| `GET_STATS` | Satu baris JSON; jendela FPS default 500 ms |
+| `STREAM_STATS` | Aliran dengan interval default 1000 ms |
+| `STREAM_STATS <ms>` | Interval dibatasi 200 sampai 5000 ms; input tidak valid memakai 1000 ms |
+| `STOP` atau `QUIT` saat streaming | Mengirim `STREAM_STOPPED` lalu keluar dari loop stream |
 
-Contoh kueri dari terminal atau root shell:
+Server mengirim `OK AURIYA IPC` saat koneksi dibuka dan `STREAM_START` sebelum streaming. Putusnya koneksi atau ditutupnya input juga menghentikan aliran. Untuk satu permintaan dari root shell:
 
-```console
-$ printf 'GET_STATS\nQUIT\n' | nc -U /dev/socket/auriya.sock
-{"status":"ok","data":{"fps":{"avg":119.4,"peak":120.2,"low_1pct":114.2,"low_0_1pct":98.6,...},"thermal":{...},"daemon":{...},"binder":{...}}}
+```sh
+printf 'GET_STATS\nQUIT\n' | nc -U /dev/socket/auriya.sock
 ```
 
-## Skema Payload JSON
+Output berisi sapaan, respons JSON, dan `BYE`. Baca baris yang diawali `{` sebagai JSON. Envelope sukses memiliki `status: "ok"` dan objek `data`.
 
-```json
-{
-  "status": "ok",
-  "data": {
-    "daemon": {
-      "version": "2.2.0",
-      "pid": 1337,
-      "rss_mb": 5.4,
-      "uptime_secs": 3600,
-      "active_profile": "performance",
-      "version_code": "52",
-      "commit": "9aef31b",
-      "arch": "aarch64"
-    },
-    "binder": {
-      "operational": true,
-      "screen_interactive": true,
-      "is_floating": false,
-      "wifi_low_latency": true,
-      "statusbar_locked": false,
-      "dnd_mode": 2,
-      "refresh_rate_hz": 120.0
-    },
-    "system": {
-      "uptime_secs": 86400,
-      "ram_total_mb": 11500,
-      "ram_avail_mb": 4200
-    },
-    "session": {
-      "pkg": "com.miHoYo.GenshinImpact",
-      "profile": "fast",
-      "active": true,
-      "is_game": true
-    },
-    "fps": {
-      "current": 60.0,
-      "min": 54.2,
-      "max": 60.5,
-      "avg": 59.8,
-      "peak": 61.2,
-      "low_1pct": 57.1,
-      "low_0_1pct": 52.4,
-      "dropped_frames": 3,
-      "jank": 1,
-      "frames": 1800
-    },
-    "cpu": {
-      "load_pct": 48.5,
-      "cores": [
-        { "id": 0, "khz": 1804800, "gov": "schedutil", "cluster": "Little", "online": true, "load_pct": 35.0 },
-        { "id": 4, "khz": 2400000, "gov": "performance", "cluster": "Big", "online": true, "load_pct": 62.0 },
-        { "id": 7, "khz": 2841600, "gov": "performance", "cluster": "Prime", "online": true, "load_pct": 78.0 }
-      ],
-      "available_governors": ["schedutil", "performance", "powersave"]
-    },
-    "gpu": {
-      "mhz": 680,
-      "load_pct": 74,
-      "vendor": "kgsl"
-    },
-    "thermal": {
-      "cpu_c": 56.4,
-      "gpu_c": 52.0,
-      "battery_c": 38.5,
-      "sconfig_supported": false
-    },
-    "battery": {
-      "pct": 82,
-      "current_ma": -450,
-      "voltage_v": 4.12,
-      "status": "Discharging",
-      "health": "Good"
-    }
-  }
-}
-```
+## Field snapshot
 
-## Referensi Field Data
+| Grup | Field |
+| --- | --- |
+| `fps` | Nullable; `avg`, `peak`, `low_1pct`, `low_01pct`, `std_dev_ms`, `jank`, `frames` |
+| `thermal` | `cpu_c`, `gpu_c`, `battery_c`, `sconfig_supported` |
+| `battery` | `pct`, `current_ma`, `voltage_v`, `status`, `health` |
+| `cpu` | Nullable; `load_pct`, `cores`, `available_governors` opsional jika tidak kosong |
+| `cpu.cores[]` | `id`, `khz`, `gov`, `cluster`, `online`, `load_pct` |
+| `gpu` | Nullable; `mhz`, `load_pct`, `vendor`, `mem_mb` opsional |
+| `session` | `pkg`, `profile`, `active`, `is_game` |
+| `daemon` | `version`, `protocol_version`, `pid`, `rss_mb`, `uptime_secs`, `active_profile`, `version_code`, `commit`, `arch`, `mod_updated_secs` |
+| `binder` | `operational`, `screen_interactive`, `is_floating`, `wifi_low_latency`, `statusbar_locked`, `dnd_mode`, `refresh_rate_hz` |
+| `system` | Nullable; `uptime_secs`, `ram_total_mb`, `ram_avail_mb` |
+| `walt` | Tidak dikirim jika tidak didukung; status WALT dari adapter vendor |
 
-### `daemon`
-- **`version`**: String versi semantik daemon (misalnya `2.2.0`).
-- **`rss_mb`**: Jejak memori Resident Set Size (RSS) daemon dalam megabyte (~5.5 MB).
-- **`active_profile`**: Status profil yang aktif (`fast`, `performance`, `balance`, `powersave`).
-- **`commit`**: Short Git commit hash dari biner yang sedang berjalan.
+Nama field saat ini adalah `low_01pct`. `current`, `min`, `max`, `low_0_1pct`, dan `dropped_frames` bukan field `FpsStats`.
 
-### `binder`
-- **`operational`**: `true` jika koneksi RPC Native Binder ke `servicemanager` Android aktif normal.
-- **`screen_interactive`**: Status interaktivitas layar yang dikueri via `IPowerManager.isInteractive()`.
-- **`is_floating`**: `true` jika aktivitas foreground berada dalam mode jendela mengambang / freeform (`IActivityTaskManager`).
-- **`wifi_low_latency`**: `true` jika lock Wi-Fi latensi rendah aktif melalui `IWifiManager.acquireWifiLock`.
-- **`dnd_mode`**: Filter Do Not Disturb aktif (`1` untuk Semua/Normal, `2` untuk Prioritas Game).
-- **`refresh_rate_hz`**: Refresh rate layar aktif yang dikueri dari `IDisplayManager`.
+## Menafsirkan FPS
 
-### `fps` (Frame Pacing & Performa)
-- **`avg`**: Rata-rata frame rate jendela pengukuran ($1 / \text{rata-rata durasi frame}$).
-- **`low_1pct`**: Rata-rata frame rate dari 1% frame terburuk (indikator utama micro-stutter).
-- **`low_0_1pct`**: Rata-rata frame rate dari 0.1% frame terburuk (indikator hitching ekstrem).
-- **`dropped_frames`**: Estimasi frame yang terlewat berdasarkan durasi presentasi.
-- **`jank`**: Jumlah frame yang durasi render-nya melebihi $1.5\times$ target interval frame.
+`avg` adalah jumlah frame dibagi total durasi frame. Field low memakai persentil empiris waktu frame; `std_dev_ms` adalah simpangan baku populasi waktu frame. `jank` menghitung frame yang lebih lambat dari 1,5 kali interval target. Respons membatasi angka FPS terkait berdasarkan batas layar yang diketahui.
 
-### `cpu` & `gpu`
-- **`cpu.load_pct`**: Persentase utilisasi beban kerja CPU total lintas semua core.
-- **`cpu.cores[]`**: Informasi frekuensi per core (`khz`), governor (`gov`), klaster (`Little`/`Big`/`Prime`), status online, dan beban per core (`load_pct`).
-- **`gpu.mhz`**: Frekuensi langkah clock GPU yang aktif.
-- **`gpu.load_pct`**: Persentase beban kerja GPU yang aktif.
+Jika riwayat frame terukur tidak tersedia, statistik dapat memakai pembacaan sysfs baru atau FPS yang disimpan daemon. Jalur cadangan mengisi rata-rata, puncak, dan kedua low dengan angka yang sama, `frames` menjadi 1, serta jank/simpangan baku menjadi nol. Angka nol itu belum membuktikan render bebas stutter. `fps` bernilai null jika tidak ada sumber yang memberi pembacaan; aplikasi biasa yang dipantau tetap bisa memiliki FPS.
 
-### `thermal` & `battery`
-- **`thermal.cpu_c` / `gpu_c` / `battery_c`**: Suhu dalam derajat Celsius.
-- **`battery.pct`**: Persentase kapasitas baterai (0–100%).
-- **`battery.current_ma`**: Arus instan dalam miliampere (negatif saat discharging).
-- **`battery.voltage_v`**: Tegangan baterai dalam Volt.
+## Sampel dan batas status
 
-## Metode Konsumsi di Aplikasi Android
+Tick daemon memublikasikan CPU/GPU/suhu lewat worker blocking, paling banyak satu worker aktif. `GET_STATS` memakai status tersebut dan membaca data penyusun snapshot lainnya. Setiap stream statistik memiliki kolektor terpisah yang membaca sesuai interval permintaan. Perhitungan beban CPU stream tidak memakai baseline daemon.
 
-Aplikasi Manajer Auriya membuka socket Unix melalui libsu root shell atau biner client, lalu mendecode respons JSON menggunakan `kotlinx.serialization`:
+`session.active` berarti ada paket yang dipantau. `session.is_game` berarti paket itu adalah sesi game terdaftar. Klien yang khusus memerlukan status game perlu memeriksa flag kedua juga.
 
-```kotlin
-@Serializable
-data class ApiResponse<T>(
-    val status: String,
-    val data: T? = null,
-    val message: String? = null
-)
+`BinderCard` saat ini mengirim nilai tetap `is_floating: false` dan `dnd_mode: 0`. Keduanya tidak melaporkan status jendela/DnD langsung. Wi-Fi, lock status bar, dan refresh rate memakai cache adapter; nilainya bukan pembacaan baru yang membuktikan vendor menerima permintaan. Android arm64 melaporkan `daemon.arch` sebagai `v8a`. Metadata modul menyediakan versi dan commit tampilan jika tersedia, dengan nilai cadangan sesuai kode.
 
-fun fetchTelemetry(): StatsSnapshot? {
-    val raw = RootShell.run("printf 'GET_STATS\\nQUIT\\n' | nc -U /dev/socket/auriya.sock")
-    val json = raw?.lineSequence()?.firstOrNull { it.startsWith("{") } ?: return null
-    val response = Json { ignoreUnknownKeys = true }.decodeFromString<ApiResponse<StatsSnapshot>>(json)
-    return response.data
-}
-```
+## Auto-record FPS di sisi aplikasi
+
+`BenchmarkRecorder` membaca `StatsParser.streamStats(1000L)` lalu memeriksa paket aktif dan preferensi auto-record. Aplikasi menyimpan ringkasan sampel serta dapat mengekspor CSV ke `Download/auriya/`. Rekaman dimiliki aplikasi dan tidak berisi setiap event frame mentah. Manajer mencoba `LocalSocket` langsung terlebih dahulu, lalu memakai `su` untuk menjalankan `auriyactl stats --stream --json` jika perlu.
+
+Sumber: `src/core/stats/snapshot.rs`, `src/core/stats/fps.rs`, `src/daemon/context/telemetry.rs`, `src/daemon/ipc/handlers.rs`, dan `android/app/src/main/kotlin/dev/auriya/app/data/stats/`.

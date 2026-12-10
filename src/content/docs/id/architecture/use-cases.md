@@ -1,100 +1,34 @@
 ---
-title: "Kasus Penggunaan"
+title: "Kasus penggunaan"
+description: "Tindakan pengguna dan jalur aplikasi, daemon, serta penyimpanan yang menjalankannya."
 ---
-Siapa yang melakukan apa dengan Auriya, dan jalur yang dilalui oleh setiap kapabilitas di dalam sistem. Partisipan merupakan lima aktor dari [Komponen](/id/architecture/components/); setiap alur di bawah ini berpijak pada jalur runtime yang dijelaskan di [Aliran data](/id/architecture/data-flow/).
 
-## Partisipan (Aktor)
+## Memasang dan menjalankan
 
-| Aktor | Peran |
-| --- | --- |
-| **Pengguna** | Orang yang mengoperasikan ponsel — menginstal, mengonfigurasi, dan bermain game. |
-| **Aplikasi Manajer** | Antarmuka Compose UI (`dev.auriya.app`). Menulis konfigurasi, mengirim perintah, dan merender telemetri. |
-| **Daemon** | `auriya` (berjalan sebagai root). Mengelola penjadwalan, tweak sistem, IPC, dan Native Binder IPC. |
-| **Framework Android** | Layanan sistem OS (`IActivityManager`, `IPowerManager`, dll.) yang diakses via Binder. |
-| **Kernel** | Node `/proc`, `/sys`, dan eBPF Uprobe yang dibaca/ditulis oleh daemon. |
+Pasang ZIP modul lewat root manager, lalu reboot. Installer menyiapkan biner dan konfigurasi; `service.sh` menyalakan daemon setelah boot Android selesai. Buka manajer dan berikan akses root. Lihat [instalasi](/id/getting-started/installation/) dan [siklus hidup modul](/id/architecture/module-lifecycle/).
 
-## Peta Kasus Penggunaan (Use-Case Map)
+## Mengubah profil
 
-```mermaid
-flowchart LR
-    user(("Pengguna"))
-    user --> uc1["Instal / Flash"]
-    user --> uc2["Ubah Profil"]
-    user --> uc3["Tambah / Edit Game"]
-    user --> uc4["Tuning FAS / Settings"]
-    user --> uc6["Lihat Live Stats"]
-    user --> uc7["Auto-Record FPS"]
+Manajer atau `auriyactl set-profile performance` mengirim `SET_PROFILE PERFORMANCE`. Daemon mengambil lock profil dan menerapkan profil yang diminta. Konfirmasinya berupa teks biasa. Kebijakan game dan kondisi daya tetap memengaruhi keputusan berikutnya; permintaan runtime tidak menulis ulang konfigurasi global.
 
-    uc1 --> life["siklus hidup modul (customize.sh)"]
-    uc2 --> app["Aplikasi Manajer"]
-    uc3 --> app
-    uc4 --> app
-    uc6 --> app
-    uc7 --> app
+## Menambah atau mengedit game
 
-    app -->|SET_PROFILE| daemon["Daemon"]
-    app -->|ADD / UPDATE_GAME| daemon
-    app -->|menulis settings.toml| daemon
-    app -->|GET_STATS| daemon
-    uc7 -.->|memantau session.active,<br/>mencatat sampel GET_STATS| app
+Manajer menulis konfigurasi game, sementara perintah CLI dapat mengubah field yang didukung lewat IPC. `ADD_GAME`, `REMOVE_GAME`, dan `UPDATE_GAME` memperbarui daftar bersama lalu menyimpan `gamelist.toml` dengan penggantian nama file sementara. Pengawas direktori kemudian memperbarui kelayakan game. Lihat [profil game](/id/reference/gamelist/) untuk daftar field serta sebagian field yang diterima oleh pembaruan IPC.
 
-    daemon -->|"governor / tweaks"| kernel["Kernel /proc,/sys"]
-    daemon -->|menulis ulang| gl[("gamelist.toml")]
-    daemon -->|JSON| app
+## Mengatur setelan global
 
-    binder["Native Binder IPC<br/>(IActivityManager)"] -->|"mendeteksi pergantian aplikasi"| daemon
-    play(("Bermain Game")) --> binder
-    daemon -->|"profil + FAS + pasang eBPF"| kernel
+Ubah setelan di manajer atau edit `settings.toml` dengan akses root. Pengawas memicu `Daemon::reload_settings` dan tick. Controller FAS yang sudah ada dapat menerima tuning baru; perubahan interval polling eBPF memerlukan restart untuk membuat ulang alirannya. Lihat [perilaku reload](/id/reference/settings/#perilaku-reload).
 
-    boot(("Booting")) --> svc["service.sh menjalankan<br/>Daemon secara langsung (otomatis)"]
-```
+## Memainkan game terdaftar
 
-## Alur Kasus Penggunaan
+Event Binder menandai perpindahan aplikasi aktif. Daemon memvalidasi informasi proses dan mengevaluasi kebijakan. Game terdaftar dengan PID dapat memulai sesi, menerapkan profilnya, memasang probe frame yang didukung, dan mengantrekan aksi game yang diaktifkan. Keluar dari game atau mematikan layar melepas status game. Saat layar menyala lagi, game di latar depan melewati proses masuk sesi kembali.
 
-### UC-1 · Instalasi & Penggunaan Pertama
-**Aktor:** Pengguna → Root Manager → `customize.sh` → Aplikasi.
-1. Flash file ZIP modul; `customize.sh` memverifikasi arsitektur/checksum, memasang biner `auriya` daemon dan `auriyactl` ke `system/bin`, memasang aplikasi via `pm install`, dan meletakkan file default TOML.
-2. Reboot ponsel. `service.sh` otomatis menjalankan daemon `auriya`.
-3. Buka aplikasi manajer, berikan izin root. Lihat [Instalasi](/id/getting-started/installation/), [Menjalankan Pertama Kali](/id/getting-started/first-run/).
+## Membaca telemetri langsung
 
-### UC-2 · Mengatur Profil Global
-**Aktor:** Pengguna → Aplikasi → Daemon → Kernel.
-1. Pengguna memilih profil di UI (atau melalui tile QS/widget).
-2. Aplikasi mengirim: `echo 'SET_PROFILE PERFORMANCE' | nc -U …sock` (`UiViewModel.kt`).
-3. Daemon mengambil lock profil, menerapkan governor/GPU/tweak → `/proc`,`/sys`.
-4. Daemon membalas `OK SET_PROFILE Performance`. Lihat [IPC](/id/internals/ipc-protocol/#4-kontrol-profil).
+`StatsParser.streamStats` pada manajer mencoba `LocalSocket` Android terlebih dahulu. Jika gagal, aplikasi menjalankan `auriyactl stats --stream --json` lewat `su`. Aplikasi membaca baris JSON dan mengirim `STOP` saat menutup aliran langsung. [Referensi telemetri](/id/reference/stats-api/) menjelaskan nilai null dan keterbatasan sumber data.
 
-### UC-3 · Menambah / Mengedit Game
-**Aktor:** Pengguna → Aplikasi → Daemon → `gamelist.toml`.
-1. Pengguna menambahkan paket atau mengubah override setelan pada layar Games.
-2. Aplikasi mengirim `ADD_GAME <pkg>` / `UPDATE_GAME <pkg> [k=v…]`.
-3. Daemon memodifikasi daftar di memori, **menulis ulang secara atomik** `gamelist.toml`, dan memperbarui whitelist. Lihat [gamelist](/id/reference/gamelist/#bagaimana-entri-ditambahkan-dan-diubah).
+## Merekam sesi
 
-### UC-4 · Tuning FAS / Pengaturan
-**Aktor:** Pengguna → Aplikasi → `settings.toml` → Daemon.
-1. Pengguna mengubah pengaturan di dalam aplikasi (disarankan — tanpa edit manual file teks; lihat [Konfigurasi](/id/getting-started/configuration/)).
-2. Aplikasi menulis ke `settings.toml`. Kunci live (`cpu.default_governor`, `daemon.default_mode`, `check_interval_ms`) langsung diterapkan saat dimuat ulang; kunci FAS berlaku setelah restart daemon. Lihat [Tuning Performa](/id/getting-started/performance-tuning/).
+`BenchmarkRecorder` berjalan di aplikasi. Statistik dialirkan ketika dibutuhkan oleh UI, rekaman, atau preferensi auto-record. Auto-record memeriksa `session.active`, nama paket, dan preferensi paket tersebut. Rekaman otomatis diselesaikan saat sesi yang dipantau menjadi tidak aktif atau paket berganti, dan layanan rekaman foreground dijaga selama perekaman. Data sesi disimpan oleh aplikasi; ekspor CSV memakai `Download/auriya/`.
 
-### UC-5 · Bermain Game (Otomatis, Tanpa Tindakan Pengguna)
-**Aktor:** Framework OS → Daemon → Kernel.
-1. Game masuk ke latar depan (foreground); `IActivityManager` Android memanggil `ProcessObserver.onForegroundActivitiesChanged` melalui Native Binder IPC.
-2. Engine daemon menerima event melalui channel Tokio; jika paket terdaftar di whitelist dengan PID aktif, daemon memulai sesi game: mengunci node vendor, menerapkan profil game, mengaktifkan low-latency lock Wi-Fi, memasang probe frame eBPF, serta meminta mode DnD/refresh rate via Native Binder RPC.
-3. Setiap tick FAS membaca frame dan menyesuaikan frekuensi CPU/GPU. Saat keluar dari game, status dibersihkan dan profil default dipulihkan. Lihat [Penjadwal profil](/id/internals/profile-scheduler/), [Deteksi game](/id/internals/game-detection/).
-
-### UC-6 · Melihat Telemetri Live
-**Aktor:** Pengguna → Aplikasi → Daemon.
-1. Aplikasi membuka layar statistik dan melakukan polling `GET_STATS` (~1 Hz via root `nc`).
-2. Daemon menghitung statistik FPS dari buffer FAS + snapshot baterai, lalu mengembalikan data JSON terstruktur.
-3. Aplikasi merender kartu metrik secara real-time. Field `fps` bernilai `null` jika tidak ada game yang berjalan. Lihat [API Stats](/id/reference/stats-api/).
-
-### UC-7 · Auto-Record FPS Per-Game (Sisi Aplikasi)
-**Aktor:** Aplikasi (Foreground Service) didorong oleh sinyal daemon.
-1. Pengguna mengaktifkan auto-record untuk game yang ada di whitelist (preferensi aplikasi).
-2. Aplikasi memantau nilai `session.active` dari `GET_STATS`; saat transisi `false → true` untuk game tersebut, aplikasi mulai mengumpulkan sampel polling, dan menyelesaikan rekaman sesi saat `true → false`.
-3. Hasil rekaman disimpan di sandbox lokal aplikasi. Daemon menyediakan *sinyal* (`session.active`) dan *data* (`GET_STATS`); logika pencatatan berada di sisi aplikasi — lihat [API Stats → auto-record](/id/reference/stats-api/#auto-record-fps-di-sisi-aplikasi).
-
-## Lihat Juga
-
-- [Aliran data](/id/architecture/data-flow/) — saluran komunikasi yang dilewati oleh alur ini.
-- [Model data](/id/architecture/data-model/) — entitas data yang dipindahkan.
-- [Komponen](/id/architecture/components/) — aktor-aktor sistem secara mendalam.
+Rekaman ini berisi sampel statistik, bukan seluruh event frame daemon. Flag `session.is_game` pada daemon membedakan sesi game dari `session.active`.

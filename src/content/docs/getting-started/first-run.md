@@ -1,53 +1,26 @@
 ---
-title: "First Run"
+title: "First run"
+description: "Connect the manager, check daemon health, and enable optional features."
 ---
-After installing and rebooting, open **Auriya** from the launcher. This page
-covers what happens the first time — and what is verifiable from the daemon
-architecture versus the app UI.
 
-:::note Scope of this page
-The manager-app onboarding (theme, navigation style, "setup complete" flag) is
-UI behavior in `android/app` and is not source-traced here. What *is* verifiable
-is the runtime contract below: the app is a client of the daemon and needs root
-to be useful.
-:::
+## Connect the manager
 
-## What the first run establishes
+After installation and reboot, open Auriya and grant root access. The boot service starts the daemon independently of the app. Root access is needed to manage privileged configuration and daemon operations; the app can try a direct socket for telemetry.
 
-1. **Root authorization.** The manager controls the daemon over the Unix socket
-   `/dev/socket/auriya.sock` and reads/writes config under `/data/adb/.config/auriya`
-   — all root-only paths. Without root, the app cannot query daemon status or
-   change configuration, so onboarding cannot complete meaningfully.
-2. **The daemon is already running.** Unlike many modules, Auriya's daemon is
-   **not** started by the app — it is launched at boot by `module/service.sh`
-   (see [Installation → After reboot](/getting-started/installation/#after-reboot)). By the time you
-   open the app, the daemon should already be up.
-3. **Appearance/onboarding preferences** are stored by the app for subsequent
-   launches.
+Check that the app shows current daemon information before changing a profile. A root terminal can verify the connection:
 
-## Verifying it works
-
-If you have the CLI installed, the fastest check is over IPC:
-
-```console
-$ auriyactl ping
- Daemon is alive (PONG)
-
-$ auriyactl status
-   	   Auriya Daemon Status
-Daemon: Running
-
-    Enabled:  true
-    Games:    3 configured
-    FPS:      59.8 SOURCE=ebpf
+```sh
+auriyactl ping
+auriyactl status
+auriyactl config validate
 ```
 
-`Daemon: Not running` means the boot sequence failed — check
-`/data/adb/auriya/daemon.log`
-([Debugging](/development/debugging/)). See the full command set in
-[Command reference](/reference/commands/).
+`ping` should report `PONG` through the CLI's status message. If the daemon is unreachable, use [debugging](/development/debugging/) before changing tuning.
 
-## Next
+## Enable optional features
 
-- [Configuration](/getting-started/configuration/) — tune global and per-app behavior.
-- [Architecture overview](/architecture/overview/) — how the pieces fit.
+Add the game package in the manager and choose its profile. Review notification and battery-optimization prompts when using background services. The floating HUD needs overlay permission. Recording preferences are app settings and are separate from the daemon's game-profile TOML.
+
+Open a configured game, then inspect telemetry. Missing FPS, temperatures, or GPU fields can reflect unsupported data sources. Compare with `auriyactl doctor` and [telemetry limits](/reference/stats-api/).
+
+Continue with [configuration](/getting-started/configuration/) and [performance tuning](/getting-started/performance-tuning/).

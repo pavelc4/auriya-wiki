@@ -1,111 +1,51 @@
 ---
 title: "Komponen"
+description: "Lokasi sumber dan tanggung jawab komponen runtime Auriya."
 ---
-Auriya diatur ke dalam dua bidang runtime utama (Aplikasi Android Jetpack Compose dan Daemon Rust aarch64) dengan arsitektur 3-lapis terstruktur menggunakan `mod.rs` facades. Halaman ini menjelaskan setiap subsistem, lokasinya di dalam repositori, dan tanggung jawabnya.
 
-```mermaid
-flowchart TD
-    subgraph UI ["Bidang Antarmuka (Aplikasi Android)"]
-        app["android/app (Jetpack Compose UI)"]
-        overlay["Floating Overlay HUD"]
-        prefs["DataStore Preferences"]
-    end
+## Orkestrasi daemon
 
-    subgraph CLI ["Bidang Client (Terminal)"]
-        ctl["src/bin/auriyactl.rs (Biner CLI)"]
-        cli_lib["src/cli/ (App, Client, Executor)"]
-    end
+Biner `auriya` dimulai dari `src/main.rs`. Bagian ini memasang diagnostik dan pencatatan log, memeriksa akses root, mengambil lock instans, memuat konfigurasi, lalu menyalakan Binder dan engine daemon.
 
-    subgraph Daemon ["Bidang Daemon (Root Daemon)"]
-        subgraph L3 ["Layer 3: Orkestrasi (src/daemon)"]
-            ctx["DaemonContext (Shared State)"]
-            pipeline["Pipeline (Ingest -> Decide -> Apply)"]
-            engine["Engine (Tokio Event Loop)"]
-            ipc["IPC Socket Server (/dev/socket/auriya.sock)"]
-        end
+| Direktori | Tanggung jawab |
+| --- | --- |
+| `src/daemon/engine/` | Pembuatan daemon, event loop, reload setelan, status tick, dan publikasi telemetri di latar belakang |
+| `src/daemon/pipeline/` | `ingest`, `decide`, `apply`, eksekusi FAS, dan worker aktuator berurutan |
+| `src/daemon/context/` | Konteks IPC bersama serta handler profil, daftar game, dan telemetri |
+| `src/daemon/model/` | `CurrentState`, `LastState`, `DaemonEvent`, dan konfigurasi startup |
+| `src/daemon/ipc/` | Parser perintah teks, listener soket Unix, respons, dan aliran statistik |
+| `src/daemon/watcher/` | Pengawas konfigurasi dan pembaruan modul yang disiapkan |
+| `src/daemon/diag/` | Pemeriksaan startup, penanganan sinyal, watchdog daemon, dan event diagnostik |
 
-        subgraph L2 ["Layer 2: Core Domain (src/core)"]
-            fas["FAS (Controller, Buffer, Bottleneck)"]
-            profile["State Machine Profil"]
-            config["Engine Konfigurasi (Settings & Gamelist)"]
-            stats["Telemetri & Statistik (Amplop ApiResponse)"]
-            logger["Dmesg Logger Zero-Allocation"]
-        end
+Event loop memiliki `Daemon`. Handler IPC berbagi `DaemonContext` yang menyimpan lock dan referensi ke sebagian status. `CurrentState` menyimpan paket, PID, profil, FPS, dan snapshot perangkat yang dipublikasikan. Ketiganya adalah tipe terpisah dengan masa hidup serta tugas masing-masing.
 
-        subgraph L1 ["Layer 1: Platform & Hardware (src/platform)"]
-            binder["Native Binder IPC (rsbinder)"]
-            cpu["Topologi CPU & Governor"]
-            gpu["Devfreq GPU (Adreno / MediaTek)"]
-            thermal["Hybrid IThermalService & Sysfs"]
-            common["Tweaks OS & Kernel (IO, VM, Mem)"]
-        end
-    end
+## Pemrosesan inti
 
-    app <-->|Unix Domain Socket| ipc
-    ctl <-->|Unix Domain Socket| ipc
-    ipc --> ctx
-    engine --> pipeline
-    pipeline --> fas
-    pipeline --> profile
-    fas --> cpu
-    fas --> gpu
-    profile --> binder
-    profile --> common
-```
+| Direktori | Tanggung jawab |
+| --- | --- |
+| `src/core/config/` | Skema settings, daftar game, blacklist, serta jalur instalasi |
+| `src/core/policy/` | Evaluasi kebijakan dari snapshot sistem |
+| `src/core/fas/` | Riwayat frame, pemilihan target, klasifikasi bottleneck, dan keputusan penskalaan |
+| `src/core/ebpf/` | Integrasi aliran frame Kala |
+| `src/core/fps/` | Pemilihan sumber FPS: eBPF, SurfaceFlinger, lalu sysfs |
+| `src/core/profile/` | Pembacaan mode dan penerapan profil |
+| `src/core/scaling/` | Aksi penskalaan, kemampuan platform, dan data WALT |
+| `src/core/telemetry/` | Pembacaan CPU, GPU, dan baterai |
+| `src/core/stats/` | `FpsStats`, `StatsSnapshot`, dan `ApiResponse<T>` |
+| `src/core/status/` | Cache status sistem dan dukungan pengawas file |
+| `src/core/pid/` | Pelacakan masa hidup PID |
+| `src/core/logger/` | Penulisan log, konteks diagnostik, log telemetri, dan laporan DropBox |
 
-## Android Manager App — `android/app/`
+Implementasi core saat ini juga memuat integrasi platform. Lihat [ikhtisar arsitektur](/id/architecture/overview/) saat menilai batas antarmodul.
 
-Aplikasi manajemen antarmuka pengguna (paket `dev.auriya.app`):
-- **User Interface**: Dibangun dengan Jetpack Compose modern dan tema dinamis Material 3 Monet dengan kontras tinggi AMOLED deep graphite.
-- **Floating Overlay HUD**: Overlay metrik real-time yang bisa digeser dengan akumulasi koordinat sub-pixel float yang sangat mulus, batas layar adaptif, dan layout dinamis (baris tunggal jika $\le 3$ metrik, kolom vertikal jika $> 3$ metrik).
-- **Stabilitas Compiler Compose**: Semua model statistik dianotasi dengan `@Immutable` agar compiler melewati recomposition yang tidak diperlukan.
-- **Persistensi Data**: Seluruh preferensi dikelola via AndroidX DataStore Preferences (`AppPrefs.kt`, `AutoRecordPrefs.kt`).
-- **Streaming Telemetri**: Berfungsi sebagai client soket domain Unix daemon (`/dev/socket/auriya.sock`), mengonsumsi amplop data JSON terstandarisasi `ApiResponse<Stats>`.
+## Adapter platform
 
-## Shared Kotlin — `android/shared/`
+`src/platform/binder/` terhubung ke layanan Android lewat `rsbinder`. Process observer menerima event aplikasi aktif; aktuator menangani layar, daya, Wi-Fi, DnD, rotasi, serta aksi sistem lain yang didukung. Ketersediaan Binder dan dukungan transaksi bergantung pada build Android.
 
-Model data bersama, utilitas parser TOML, dan helper eksekusi root shell (`RootShell.kt`) yang digunakan di modul aplikasi Android.
+`src/platform/cpu/` mengelola topologi, governor, dan batas frekuensi. `src/platform/gpu/` menangani jalur GPU yang didukung. `src/platform/thermal/` membaca sensor suhu dan `sconfig` vendor. `src/platform/vendor/` memuat deteksi SoC, lock vendor, serta tuning WALT/Snapdragon/MediaTek. `src/platform/common/` memuat akses procfs, informasi perangkat, dan tweak sistem bersama.
 
-## Rust Daemon — `src/main.rs` & `src/`
+## Aplikasi manajer dan CLI
 
-Biner root yang terkompilasi (`auriya`). Berjalan terus-menerus di latar belakang dengan konsumsi daya minimal. Terbagi rapi ke dalam 3 lapisan arsitektur:
+`android/app/` adalah aplikasi Compose (`dev.auriya.app`, dengan tambahan `.debug` untuk build debug). Aplikasi ini mengelola layar, HUD mengambang, rekaman, dan preferensi aplikasi. Model Kotlin bersama dan parser TOML ada di `android/app/src/main/kotlin/dev/auriya/shared/`. Dukungan root shell ada di `android/app/src/main/kotlin/dev/auriya/app/data/RootShell.kt`. Gradle hanya menyertakan modul `:app`.
 
-### Layer 1: Platform Adapters — `src/platform/`
-Mengisolasi seluruh interaksi hardware langsung, sysfs, dan antarmuka OS Android:
-- **`platform/binder/`**: Native Binder IPC langsung via `rsbinder`:
-  - `IActivityManager` (`ProcessObserver`): Callback event aplikasi foreground secara real-time (`onForegroundActivitiesChanged`, `onProcessDied`).
-  - `INotificationManager`: Aktuator mode Jangan Ganggu / DnD (`setInterruptionFilter`).
-  - `IDisplayManager`: Pengaturan refresh rate dan query resolusi layar.
-  - `IPowerManager`: Deteksi status layar menyala/interaktif (`isInteractive`).
-  - `IWifiManager`: Kunci Wi-Fi low-latency saat bermain game (`acquireWifiLock`).
-  - `IActivityTaskManager`: Deteksi window floating/freeform untuk membatasi 30 FPS.
-  - `IThermalService`: Query suhu sistem operasi dengan fallback dinamis ke sysfs.
-- **`platform/cpu/`**: Deteksi topologi cluster CPU (Little/Big/Prime), governor switching, dan batas frekuensi.
-- **`platform/gpu/`**: Kontrol devfreq Adreno (KGSL) dan MediaTek (`gpufreq`).
-- **`platform/thermal/`**: Pembaca thermal zone, deteksi status throttling, dan penggabungan suhu multi-sensor.
-- **`platform/common/`**: Optimasi kernel: I/O schedulers, virtual memory (`swappiness`, `vfs_cache_pressure`), touch panel boost, dan scheduler task kernel.
-
-### Layer 2: Core Domain Logic — `src/core/`
-Mengimplementasikan algoritma dan mesin keputusan yang independen dari platform:
-- **`core/fas/`**: Frame-Aware Scheduling:
-  - `buffer.rs`: Buffer frame-time dan pelacakan durasi presentasi frame.
-  - `bottleneck.rs`: Klasifikasi bottleneck secara real-time (`CpuBound`, `GpuBound`, `Calm`).
-  - `controller.rs`: Pengontrol PID yang menyesuaikan frekuensi untuk mengejar target FPS tanpa kepanasan.
-- **`core/profile/`**: Definisi profil (`Powersave`, `Balance`, `Performance`, `Fast`) dan logika peralihannya.
-- **`core/config/`**: Parser konfigurasi (`settings.toml`, `gamelist.toml`) dengan pemuatan ulang inotify.
-- **`core/stats/`**: Perhitungan 0.1% low, dropped frame berbasis waktu presentasi, dan amplop JSON `ApiResponse<T>`.
-- **`core/logger/`**: Engine logging format dmesg zero-allocation dengan timestamp boottime presisi langsung ke file disk.
-
-### Layer 3: Orkestrasi & Server — `src/daemon/`
-Mengatur siklus hidup dan eksekusi event-driven:
-- **`daemon/context.rs`**: `DaemonContext` terpusat yang menyimpan state thread-safe dan handle hardware.
-- **`daemon/engine.rs`**: Event loop utama berbasis Tokio dan handler sinyal terminasi bersih.
-- **`daemon/pipeline.rs`**: Siklus eksekusi terstruktur: `ingest` $\rightarrow$ `decide` $\rightarrow$ `apply` $\rightarrow$ `fas_tick`.
-- **`daemon/ipc/`**: Server soket domain Unix (`/dev/socket/auriya.sock`) untuk melayani perintah client dan streaming telemetri.
-
-## Control CLI — `src/bin/auriyactl.rs` & `src/cli/`
-
-Biner baris perintah mandiri (`auriyactl`):
-- Memungkinkan manajemen modul secara headless tanpa membuka aplikasi Android.
-- Mendukung perintah: `auriyactl status`, `auriyactl profile <mode>`, `auriyactl restart`, dan `auriyactl dump`.
-- Berkomunikasi dengan daemon secara eksklusif lewat soket `/dev/socket/auriya.sock`.
+`src/bin/auriyactl.rs` menjadi titik masuk CLI. `src/cli/app/` mendeklarasikan perintah, `executor.rs` menyalurkannya, `commands/` menjalankannya, dan `output/` memformat hasil. Sebagian perintah memakai soket daemon; sebagian lain memeriksa file atau memanggil Binder langsung. Lihat [referensi perintah](/id/reference/commands/).

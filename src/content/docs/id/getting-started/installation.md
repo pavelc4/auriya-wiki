@@ -1,41 +1,28 @@
 ---
 title: "Instalasi"
+description: "Memasang modul root Auriya dan memeriksa startup setelah boot."
 ---
-Panduan langkah demi langkah untuk menginstal modul Auriya pada perangkat Android yang sudah di-root.
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke [`module/customize.sh`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/module/customize.sh) pada commit `10fe7c6`.
-:::
+## Memasang modul
 
-## Langkah Instalasi Cepat
+1. Periksa [persyaratan](/id/getting-started/requirements/): Android 13 atau lebih baru, arm64, dan root manager yang didukung.
+2. Unduh ZIP modul dari [rilis GitHub](https://github.com/pavelc4/auriya/releases). Paket rilis memuat daemon, CLI, APK manajer, serta template konfigurasi.
+3. Pasang ZIP lewat Magisk, KernelSU, atau APatch. Baca output installer sebelum reboot.
+4. Reboot, buka Auriya, lalu berikan akses root saat diminta.
 
-1. **Unduh** file ZIP modul rilis terbaru dari [halaman rilis](https://github.com/pavelc4/auriya/releases). Anda tidak perlu mengunduh file APK terpisah — aplikasi manajer sudah dikemas di dalam file ZIP.
-2. **Flash** file ZIP melalui manajer root pilihan Anda (Magisk / KernelSU / APatch).
-3. **Perhatikan output log installer.** `customize.sh` menampilkan informasi perangkat dan log instalasi per tahap.
-4. **Reboot** ponsel setelah instalasi selesai.
-5. **Buka aplikasi Auriya** dari app drawer dan berikan izin root saat diminta (lihat [Menjalankan Pertama Kali](/id/getting-started/first-run/)).
+Installer menolak arsitektur atau API Android yang tidak didukung. Checksum yang tidak cocok membatalkan instalasi ketika verifikasi checksum dijalankan. Pemasangan APK manajer dicoba lewat `pm install -r -d -g`; kegagalannya dilaporkan sebagai pemasangan manajer yang dilewati, sementara pemasangan daemon dapat berlanjut.
 
-## Apa yang Sebenarnya Dilakukan Installer
+## Konfigurasi dan pembaruan
 
-`customize.sh` menjalankan serangkaian pemeriksaan dan aksi berikut secara berurutan:
+Installer menyiapkan file settings, daftar game, dan blacklist di `/data/adb/.config/auriya/` hanya jika belum ada. Pembaruan modul mempertahankan file tersebut. Baca [konfigurasi](/id/getting-started/configuration/) saat ingin memakai kunci atau default baru.
 
-1. **Pemeriksaan Arsitektur** — jika `$ARCH` bukan `arm64`, instalasi dibatalkan dengan pesan "Unsupported architecture".
-2. **Ekstraksi** isi ZIP ke direktori `/data/adb/modules/auriya`.
-3. **Verifikasi Integritas** — mencocokkan hash SHA-256 binary daemon dengan `checksums.sha256`; ketidakcocokan akan **membatalkan** instalasi.
-4. **Pemasangan Binary** — menyalin daemon ke `/data/adb/modules/auriya/system/bin/auriya` (`0755`), serta CLI `auriyactl` jika disertakan.
-5. **Pemasangan Aplikasi Manajer** — menjalankan `pm install -r -g` untuk memasang `auriya-app.apk` (`dev.auriya.app`). Bersifat **best-effort**: jika gagal, installer menampilkan petunjuk instalasi manual dan tetap melanjutkan proses.
-6. **Penyemaian Konfigurasi** — memindahkan `settings.toml` / `gamelist.toml` ke `/data/adb/.config/auriya/` **hanya jika belum ada konfigurasi sebelumnya**, sehingga pembaruan modul tidak pernah menimpa setelan Anda.
-7. **Symlink Root Manager** — membuat symlink ke `/data/adb/ksu/bin` (KernelSU) atau `/data/adb/ap/bin` (APatch) jika direktori tersebut ditemukan, agar perintah `auriya`/`auriyactl` langsung tersedia di `PATH`.
-8. **Pembersihan APK Staging** — menghapus file APK dari direktori `libs/` untuk menghemat ruang penyimpanan.
+## Setelah reboot
 
-Rincian jalur runtime dan staging lengkap didokumentasikan di [Referensi sistem file](/id/reference/filesystem/).
+`module/service.sh` menyalakan daemon setelah boot Android dengan jalur konfigurasi internal. Skrip memeriksa keberadaan proses dan soket. Untuk menguji respons IPC, jalankan dari terminal root:
 
-## Setelah Reboot Perangkat
+```sh
+auriyactl ping
+auriyactl doctor
+```
 
-Modul **tidak** menjalankan daemon melalui aplikasi UI. Saat booting, skrip `module/service.sh` (melalui hook `service.d`) menunggu sinyal `sys.boot_completed == 1`, membuka hak akses node kernel dan cpufreq, lalu menjalankan daemon `auriya` secara langsung di latar belakang (`nohup`) dengan parameter `--settings` / `--gamelist` eksplisit. Lihat [Ringkasan arsitektur → Alur eksekusi binary](/id/architecture/overview/#alur-eksekusi-binary).
-
-Jika terjadi kendala, file log daemon dengan format presisi timestamp dmesg tersedia di `/data/adb/auriya/daemon.log` — lihat [Debugging](/id/development/debugging/).
-
-## Langkah Selanjutnya
-
-[Menjalankan Pertama Kali](/id/getting-started/first-run/) · [Konfigurasi](/id/getting-started/configuration/).
+Jika startup gagal, periksa `/data/adb/auriya/daemon.log` dan `boot_error.log` jika ada. Lihat [debugging](/id/development/debugging/), [penggunaan pertama](/id/getting-started/first-run/), serta [siklus hidup modul](/id/architecture/module-lifecycle/).

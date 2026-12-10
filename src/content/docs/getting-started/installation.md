@@ -1,69 +1,28 @@
 ---
 title: "Installation"
+description: "Install the Auriya root module and verify boot startup."
 ---
-Auriya ships as a single flashable module ZIP. The ZIP contains **everything** —
-the daemon, the CLI, both APKs, and default config — so nothing is downloaded at
-boot. See [Module lifecycle](/architecture/module-lifecycle/) for the full
-packaging story.
 
-:::info Verified against source
-Install behavior traced to
-[`module/customize.sh`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/module/customize.sh)
-at commit `10fe7c6`.
-:::
+## Install the module
 
-## Steps
+1. Check [requirements](/getting-started/requirements/): Android 13 or newer, arm64, and a supported root manager.
+2. Download the module ZIP from [GitHub releases](https://github.com/pavelc4/auriya/releases). The release package includes the daemon, CLI, manager APK, and configuration templates.
+3. Install the ZIP through Magisk, KernelSU, or APatch. Read the installer output before rebooting.
+4. Reboot, open Auriya, and grant root access when prompted.
 
-1. **Download** the current `auriya-*.zip` from the
-   [releases page](https://github.com/pavelc4/auriya/releases). You do **not**
-   need a separate APK download — the manager app is bundled inside the ZIP.
-2. **Flash** the ZIP through your root manager (Magisk / KernelSU / APatch).
-3. **Watch the installer output.** `customize.sh` prints device info and a
-   step-by-step log (see below). If it aborts, the message says why.
-4. **Reboot** when prompted.
-5. **Open Auriya** from the launcher and grant root when asked (see
-   [First run](/getting-started/first-run/)).
+The installer rejects an unsupported architecture or Android API level. A checksum mismatch aborts installation when checksum verification runs. The manager APK installation is attempted with `pm install -r -d -g`; failure is reported as a skipped manager install, while daemon deployment can continue.
 
-## What the installer actually does
+## Configuration and updates
 
-`customize.sh` runs these checks and actions, in order:
-
-1. **Architecture gate** — if `$ARCH` is not `arm64`, it prints
-   "Unsupported architecture" and aborts. Only aarch64 is shipped.
-2. **Extract** the ZIP into `/data/adb/modules/auriya`.
-3. **Integrity check** — verifies the daemon binary's SHA-256 against the bundled
-   `checksums.sha256`; a mismatch **aborts** the install. The CLI checksum is
-   checked too, but a CLI mismatch only downgrades to daemon-only mode.
-4. **Install binaries** — copies the daemon to
-   `/data/adb/modules/auriya/system/bin/auriya` (`0755`), and `auriyactl` if
-   present.
-5. **Install the manager app** — `pm install -r -g` the bundled
-   `auriya-app.apk` (`dev.auriya.app`). This is **best-effort**: if `pm install`
-   fails or the APK is not bundled, it prints a manual `adb install` hint and
-   continues (the daemon does not depend on the UI app).
-6. **Seed config** — moves `settings.toml` / `gamelist.toml` into
-   `/data/adb/.config/auriya/` **only if you have no existing config** there, so a
-   reinstall never overwrites your settings.
-7. **Root-manager symlinks** — links the binaries into `/data/adb/ksu/bin`
-   (KernelSU) or `/data/adb/ap/bin` (APatch) when those directories exist, so
-   `auriya`/`auriyactl` are on `PATH`. Magisk needs no symlink.
-8. **Prune staging APKs** — removes the bundled APK from `libs/` to conserve storage space.
-
-Exact runtime and staging paths are in the
-[Filesystem reference](/reference/filesystem/).
+The installer seeds settings, game-list, and blacklist files in `/data/adb/.config/auriya/` only when absent. Updating the module preserves your files. Review [configuration](/getting-started/configuration/) when adopting new keys or defaults.
 
 ## After reboot
 
-The module does **not** launch the daemon from the app. At boot,
-`module/service.sh` (via the root manager's `service.d` hook) waits for
-`sys.boot_completed == 1`, unlocks kernel and cpufreq node permissions, and launches
-the daemon with explicit `--settings` / `--gamelist` paths via `nohup`. See
-[Architecture overview → Binary execution workflow](/architecture/overview/#binary-execution-workflow).
+`module/service.sh` starts the daemon after Android boot, using installed configuration paths internally. It checks process and socket existence. To test the IPC response, run from a root terminal:
 
-If something is wrong, daemon logs formatted with boottime dmesg stamps are located at
-`/data/adb/auriya/daemon.log` — see
-[Debugging](/development/debugging/).
+```sh
+auriyactl ping
+auriyactl doctor
+```
 
-## Next
-
-[First run](/getting-started/first-run/) · [Configuration](/getting-started/configuration/).
+If startup fails, inspect `/data/adb/auriya/daemon.log` and any `boot_error.log`. See [debugging](/development/debugging/), [first run](/getting-started/first-run/), and [module lifecycle](/architecture/module-lifecycle/).

@@ -1,131 +1,50 @@
 ---
-title: "Data Model"
+title: "Data model"
+description: "Persisted configuration, shared runtime state, events, and telemetry payloads."
 ---
-Auriya has no database — its "entities" are configuration files, in-memory
-snapshots, and wire payloads that cross the Rust ↔ Android boundary. This page maps
-them: what each entity is, **where it lives**, and **which direction it syncs**.
-The single most important property here is **Rust ↔ Kotlin schema parity** for the
-config entities — the two sides must agree or a field is silently dropped (there is
-no `deny_unknown_fields`).
 
-:::info Verified against source
-Traced to Auriya v2.2.0.
-Rust: `src/core/config/`, `src/daemon/context.rs`, `src/core/stats/`, `src/core/telemetry/`, `src/platform/binder/`.
-Kotlin: `android/shared/src/main/kotlin/dev/auriya/shared/model/` + `.../config/TomlParser.kt`.
-:::
+## Persisted configuration
 
-## Entity map (who owns what, sync direction)
+Daemon configuration lives in TOML files under `/data/adb/.config/auriya/`. Repository templates live in `toml/`. The app also has its own preferences and recording storage.
 
-```mermaid
-flowchart LR
-    subgraph persisted ["Persisted config - Rust and Kotlin must agree"]
-        direction LR
-        kt["Kotlin models (app)<br/>Settings.kt, TomlParser.kt"]
-        toml[("settings.toml<br/>gamelist.toml")]
-        rs["Rust structs<br/>settings.rs, gamelist.rs (serde)"]
-        kt -->|write| toml
-        toml -->|read| rs
-        rs -.->|"daemon rewrites gamelist on IPC mutate"| toml
-        toml -->|read| kt
-    end
-    kt <-->|"schemas must match field-for-field,<br/>or a field is silently dropped"| rs
-
-    subgraph runtime ["Runtime / wire - zero disk persistence"]
-        direction LR
-        am["Native Binder IPC<br/>(IActivityManager)"] -->|ProcessObserver| pe["ProcessEvent<br/>(Tokio channel)"]
-        pe --> ctx["DaemonContext<br/>(in-memory state)"]
-        fb["FrameBuffer<br/>(FAS deque)"] --> fps["FpsStats"]
-        hub["TelemetryHub<br/>(sysfs / binder)"] --> telem["Hardware Telemetry"]
-        ctx & fps & telem --> stats["StatsSnapshot<br/>(ApiResponse envelope)"]
-        stats -->|"JSON over Unix socket"| app["Manager App / Overlay"]
-        ctx -->|"Native Binder RPCs<br/>(DnD, rate, Wi-Fi)"| android["Android OS Framework"]
-    end
-```
-
-## Config entities (Rust ↔ Kotlin — must stay in sync)
-
-These have **two authoritative definitions** — a Rust struct (what the daemon
-consumes) and a Kotlin data class (what the app reads/writes). They are joined by
-the TOML file. Keeping them equal is a hard requirement.
-
-### `Settings` ↔ `settings.toml` ↔ `Settings.kt`
-
-| Group | Rust (`settings.rs`) | Kotlin (`Settings.kt`) | Notes |
-| --- | --- | --- | --- |
-| `[daemon]` | `DaemonConfig { log_level, check_interval_ms, default_mode }` | `DaemonConfig(logLevel, checkIntervalMs, defaultMode)` | Parity |
-| `[cpu]` | `CpuConfig { default_governor }` | `CpuConfig(defaultGovernor)` | Parity |
-| `[dnd]` | `DndConfig { default_enable }` | `DndConfig(defaultEnable)` | Parity |
-| `[fas]` | `FasConfig { enabled, default_mode, thermal_threshold, poll_interval_ms, target_fps }` | `FasConfig(enabled, defaultMode, thermalThreshold, pollIntervalMs, targetFps)` | Parity (all 5) |
-| `[dynamic_governor]` | `DynamicGovernorConfig { enabled, cv_threshold, debounce_frames }` | `DynamicGovernorConfig(enabled, cvThreshold, debounceFrames)` | Parity |
-| `[modes.*]` | `HashMap<String, FasMode { margin, thermal_threshold }>` | `Map<String, FasMode(margin, thermalThreshold)>` | Parity |
-
-Full per-key meaning + which the daemon consumes: [Settings Reference](/reference/settings/).
-
-### `GameProfile` ↔ `[[game]]` ↔ Kotlin
-
-| Field | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `package` | string | Yes | whitelist key |
-| `cpu_governor` | string | Yes | |
-| `enable_dnd` | bool | Yes | |
-| `target_fps` | int **or** int[] | — | custom deserializer (`TargetFpsConfig`) |
-| `refresh_rate` | int | — | |
-| `mode` | string | — | `powersave`/`balance`/`performance`/`fast` |
-| `ceiling` | string | — | |
-
-Full detail: [Gamelist Reference](/reference/gamelist/).
-
-:::warning The schema-sync rule
-There is no `#[serde(deny_unknown_fields)]`. If you add a key to one side only:
-- key in TOML but not the Rust struct → **silently dropped** on load;
-- key the app writes but the daemon doesn't read → **dead config** (parsed, no effect).
-
-So a new setting is a **three-place change**: Rust struct (+ consume it),
-`settings.toml`/`gamelist.toml` default, and the Kotlin model + `TomlParser`.
-Do **not** add a field only one side uses. This is why per-game *UI-only* flags
-(e.g. auto-record enable) live in app DataStore Preferences, **not** in `gamelist.toml`.
-:::
-
-## Runtime / wire entities (no persistence)
-
-These are transient — computed per tick or per request, never stored to disk.
-
-### `ProcessEvent` (Native Binder → Daemon)
-
-`src/daemon/pipeline.rs`. Dispatched asynchronously from `ProcessObserver` (`src/platform/binder/observer.rs`) or `PidTracker` (`src/core/session/tracker.rs`) over a bounded Tokio mpsc channel.
-
-| Variant | Payload | Origin |
+| Entity | Rust definition | Purpose |
 | --- | --- | --- |
-| `ForegroundChanged` | `{ pid: i32, pkg: String }` | `IProcessObserver.onForegroundActivitiesChanged` |
-| `PidExited` | `{ pid: i32 }` | `pidfd_open` watcher thread blocking in `poll()` |
+| `Settings` | `src/core/config/settings.rs` | Global daemon, FAS, WALT, ceiling, thermal, and rotation settings |
+| `GameList` and `GameProfile` | `src/core/config/gamelist.rs` | Per-package profile and game features |
+| Blacklist configuration | `src/core/config/blacklist.rs` | Packages excluded by blacklist handling |
 
-### `DaemonContext` (in-memory state)
+`Settings` contains `daemon`, `cpu`, `dnd`, `fas`, `dynamic_governor`, `ceiling`, `thermal`, `window`, `walt`, and `modes`. Missing sections have serde defaults. A malformed settings file is logged and recovered with `Settings::default()`; missing fields inside a supplied section can still cause that recovery.
 
-`src/daemon/context.rs`. Central thread-safe state container shared by Tokio pipeline tasks and Unix socket IPC handlers. Holds:
-- Atomic flags (`enabled`)
-- Active profile state and manual overrides (`override_foreground`, `active_profile`)
-- Foreground tracking (`current_pkg`, `current_pid`, `is_game`)
-- Controller references (FAS controller, Binder client, Gamelist, Settings, Logger)
+`GameProfile` requires `package`, `cpu_governor`, and `enable_dnd`. Optional values include `target_fps` (one integer or an array), `refresh_rate`, `mode`, and `thermal_preset`. Boolean switches are `wifi_lock`, `statusbar_lock`, `touch_boost`, `power_hal`, `silence_vibrator`, and `freeze_rotation`. The schema has no per-game `ceiling` field.
 
-### `ApiResponse<T>` & `StatsSnapshot` (`GET_STATS` / `STREAM_STATS`)
+Rust configuration types, the templates, and Kotlin models plus `TomlParser.kt` must agree. Unknown Rust fields are not rejected. App parsing and rewriting can also lose fields it does not know. See [settings](/reference/settings/) and [game profiles](/reference/gamelist/) before adding a key.
 
-`src/core/stats/snapshot.rs`. Assembled per request or continuous stream from `DaemonContext` + `TelemetryHub` + `FrameBuffer`. Wrapped inside standard `ApiResponse<StatsSnapshot>` envelope:
+## Runtime state
 
-```json
-{
-  "status": "ok",
-  "data": { "daemon": {...}, "binder": {...}, "fps": {...}, ... }
-}
-```
+| Type | Location | Role |
+| --- | --- | --- |
+| `Daemon` | `src/daemon/engine/mod.rs` | Owns the engine, last applied state, controllers, and workers |
+| `DaemonContext` | `src/daemon/context/mod.rs` | Shared IPC handles, profile lock, game-list reference, and runtime controls |
+| `CurrentState` | `src/daemon/model/state.rs` | Published package/PID, power flags, profile, FPS source, and hardware snapshots |
+| `LastState` | `src/daemon/model/state.rs` | Previously applied package, PID, profile, and thermal state |
+| `PipelineInput` | `src/daemon/pipeline/mod.rs` | Power, foreground package, process candidates, PID validity, and floating-window state |
 
-The app decodes this schema directly to render UI cards and floating HUD metrics. Detailed schema in [Stats API](/reference/stats-api/).
+The game list is shared as `Arc<RwLock<Arc<GameList>>>`. A tick takes an `Arc` snapshot; mutations can publish a new list while readers retain the old snapshot.
 
-## Lifecycle at a glance
+## Events
 
-| Entity | Created by | Lives in | Read by | Persisted? |
-| --- | --- | --- | --- | --- |
-| `Settings` / `GameProfile` | app (or install defaults) | TOML on disk | daemon (startup/watch) | Yes (file) |
-| `ProcessEvent` | Native Binder / pidfd | Tokio channel | daemon pipeline | No (RAM stream) |
-| `DaemonContext` | daemon boot | RAM | pipeline & IPC handlers | No (RAM only) |
-| `StatsSnapshot` | IPC handler | RAM → JSON socket | app / overlay HUD | No (per-request) |
-| `ApiResponse<T>` | IPC handler | RAM → wire | app / CLI | No (wire envelope) |
+Binder observer events and daemon events use separate channels. `DaemonEvent`, defined in `src/daemon/model/event.rs`, has these variants:
+
+| Variant | Payload | Meaning |
+| --- | --- | --- |
+| `PidExited` | `i32` PID | The tracked process exited |
+| `ForegroundChanged` | `pid: i32`, `uid: i32`, `foreground: bool` | A foreground transition needs evaluation |
+| `ModuleUpdate` | No payload | Stop gracefully for a staged module update |
+
+The internal event channel holds 16 messages. The Binder observer channel created in `engine/loop.rs` holds 32. `ActuatorCmd` uses a separate 64-command queue for ordered actions.
+
+## Telemetry payloads
+
+`StatsSnapshot` in `src/core/stats/snapshot.rs` contains `fps`, `thermal`, `battery`, `cpu`, `gpu`, `session`, `daemon`, `binder`, `system`, and optional `walt`. Stats requests wrap it in `ApiResponse<StatsSnapshot>`. Other IPC commands can return plain text.
+
+`session.active` means a foreground package is being monitored. `session.is_game` identifies a whitelisted game session. Recording and game-presence logic must distinguish them. `fps` can be absent, or it can contain a fallback reading with one sample and no measured frame distribution. See [the telemetry reference](/reference/stats-api/).

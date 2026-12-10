@@ -1,42 +1,22 @@
 ---
 title: "Contributing"
+description: "Prepare a focused change and report the validation that actually ran."
 ---
-Thank you for your interest in contributing to Auriya! Contributions of all kinds are welcome — from fixing bugs and optimizing code to improving documentation or adding game profile presets.
 
-## How to Contribute
+## Prepare a change
 
-1. **Fork & Branch**: Fork the [Auriya repository](https://github.com/pavelc4/auriya) and create your feature branch:
-   ```bash
-   git checkout -b feat/my-new-feature
-   ```
-2. **Make Changes**: Implement your changes cleanly and write tests if applicable.
-3. **Validate**: Make sure tests and linter checks pass locally.
-4. **Submit a PR**: Open a Pull Request on GitHub with a clear description of your changes.
+Use the [Auriya repository](https://github.com/pavelc4/auriya) for daemon, CLI, and Android changes. Keep documentation changes in the wiki repository. Read the code paths affected by the change and keep English/Indonesian pages aligned when behavior changes.
 
-## Validate Before Submitting
+Add a regression test for behavior changes and run checks for the affected component. [Building](/development/building/) explains host versus device targets, Android tests, benchmarks, and documentation validation. A host test does not verify Binder or hardware writes on a phone.
 
-Run the checks corresponding to what you modified:
+## Describe the result
 
-```bash
-# Rust Daemon & CLI
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+Explain the concrete problem, the resulting behavior, and the checks that ran. Include failed or unavailable checks. Keep a commit focused on one logical change so a reviewer can assess and revert it independently.
 
-# Android Manager App
-cd android && ./gradlew test
-```
+For configuration changes, update the Rust type and consumer, template in `toml/`, and Kotlin model/parser under `android/app/src/main/kotlin/dev/auriya/shared/`. Check both reading and rewriting of the value.
 
-## Reporting Issues & Bugs
+## Report a problem
 
-If you find a bug, regression, or hardware incompatibility, please open an issue following the [Issue Reporting Guide](/development/debugging/#issue-reporting-guide). Filling out the structured template ensures your report includes all essential device, kernel, root manager, and daemon log details.
+Use the [issue reporting guide](/development/debugging/#issue-reporting-guide). Include the installed version, device/ROM/kernel, root manager, reproduction steps, and relevant diagnostics. Review exported files before sharing them.
 
-## Coding Conventions
-
-- **Rust**: Default `rustfmt` formatting (4-space indentation), `snake_case` for functions/modules, `CamelCase` for types, `SCREAMING_SNAKE_CASE` for constants.
-- **Kotlin**: 4-space indentation, `PascalCase` for composables/classes, `camelCase` for functions/members.
-- **Commits**: Clear and concise commit messages, optionally following Conventional Commits (e.g. `feat(daemon): ...`, `fix(app): ...`, `docs: ...`).
-
-## Security & Privacy
-
-Treat root permissions, sysfs nodes, and shell operations as trust boundaries. Never commit private credentials, personal signing keys, or device-specific sensitive paths.
+Keep signing material, credentials, and personal device data out of commits. Match the surrounding Rust/Kotlin formatting and naming.

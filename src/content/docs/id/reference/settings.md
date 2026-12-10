@@ -1,27 +1,11 @@
 ---
 title: "Referensi settings.toml"
+description: "Setelan global bawaan, pemakainya, dan batas pemuatan ulang."
 ---
-`settings.toml` adalah file konfigurasi **global** milik Auriya: nilai default di tingkat daemon yang berlaku terlepas dari aplikasi apa yang sedang aktif di latar depan. Konfigurasi khusus per-aplikasi dikelola di [`gamelist.toml`](/id/reference/gamelist/).
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke commit Auriya [`10fe7c6`](https://github.com/pavelc4/auriya/tree/10fe7c6b56474a00513fec34ebac1376b30e95e6). Tipe Rust yang mendefinisikan skema ini adalah [`src/core/config/settings.rs`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/src/core/config/settings.rs). Di sisi Android: `android/shared/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
-:::
+Daemon membaca `/data/adb/.config/auriya/settings.toml`. Template repositori ada di `toml/settings.toml`; `module/customize.sh` memasangnya hanya jika file tujuan belum ada. Daemon memakai jalur internal ini tanpa flag `--settings`.
 
-## Lokasi dan Kepemilikan
-
-| Properti | Nilai | Sumber Kode |
-| --- | --- | --- |
-| Jalur Terinstal | `/data/adb/.config/auriya/settings.toml` | `src/core/config/path.rs:5-9` (`settings_path()`) |
-| Parameter Daemon | `auriya --settings <path>` | `module/service.sh` |
-| Format Data | TOML | `Settings::load`, `settings.rs:96-103` |
-| Ditulis Oleh | **Aplikasi Manajer** (Kotlin `TomlParser.serializeSettings`), `TomlParser.kt:109-134` | — |
-| Dibaca Oleh | **Daemon Rust** saat startup dan saat terjadi perubahan file | `main.rs`, `src/daemon/engine/` |
-
-:::note Aplikasi Adalah Otoritas Konfigurasi
-Hingga rilis ini, CLI (`auriyactl`) **tidak** memiliki perintah untuk mengedit `settings.toml`. File ini ditulis oleh aplikasi manajer dan dibaca ulang oleh daemon (sebagian kunci live, sebagian besar saat startup — lihat [Perilaku reload](#perilaku-reload-pemuatan-ulang)).
-:::
-
-## Contoh File Bawaan (Default)
+## Nilai bawaan
 
 ```toml
 [daemon]
@@ -42,13 +26,23 @@ auto_rotation = false
 enabled = true
 default_mode = "balance"
 thermal_threshold = 90.0
-poll_interval_ms = 300
+poll_interval_ms = 100
 target_fps = 60
 
 [dynamic_governor]
 enabled = true
-cv_threshold = 0.15
+cv_threshold = 0.22
 debounce_frames = 3
+
+[walt]
+enabled = true
+auto_tune = true
+
+[ceiling]
+default = "balance"
+
+[thermal]
+enabled = true
 
 [modes.powersave]
 margin = 5.0
@@ -67,90 +61,55 @@ margin = 0.0
 thermal_threshold = 95.0
 ```
 
-## Bagaimana File Dimuat
+## Kontrol global
 
-`Settings::load` membaca file dan memanggil `toml::from_str` **tanpa** atribut `#[serde(deny_unknown_fields)]` (`settings.rs:6`).
-1. **Kunci tidak dikenal diabaikan**: Kunci yang tidak dideklarasikan pada struct `Settings` dilewati tanpa error.
-2. **Bagian tanpa nilai default serde wajib ada**: Jika bagian wajib tidak ditemukan, `toml::from_str` mengembalikan error dan daemon membatalkan startup demi keamanan.
+Nilai berikut berasal dari template bawaan. Field yang hilang atau salah format belum tentu memakai nilai cadangan yang sama.
 
-### Bagian yang Wajib Ada
-
-| Bagian | Wajib Saat Startup? | Alasan & Sumber |
-| --- | :---: | --- |
-| `[daemon]` | Opsional | Memiliki `#[serde(default)]` pada setiap kunci (`settings.rs:20-30`) |
-| `[cpu]` | **Wajib** | Tidak ada serde default (`settings.rs:33-35`) |
-| `[dnd]` | **Wajib** | Tidak ada serde default (`settings.rs:38-40`) |
-| `[window]` | Opsional | `#[serde(default)]` + `impl Default` (`auto_rotation: false`) |
-| `[fas]` | **Wajib** | Tidak ada serde default (`settings.rs:43-49`) |
-| `[dynamic_governor]` | Opsional | `#[serde(default)]` (`settings.rs:67-75`) |
-| `[ceiling]` | Opsional | `#[serde(default)]` (`settings.rs:85-93`) |
-| `[modes.*]` | **Wajib (≥1 tabel)** | `modes: HashMap` tidak memiliki serde default (`settings.rs:17`) |
-
-## Referensi Kunci demi Kunci
-
-### `[daemon]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `log_level` | string | `"info"` | Arahan env-filter `tracing` saat **startup** (`error`/`warn`/`info`/`debug`/`trace`). Gunakan perintah IPC `SETLOG` untuk mengubah level secara live saat runtime. |
-| `check_interval_ms` | integer (ms) | `2000` | Interval cadence loop tick dalam kondisi idle/normal di latar depan. |
-| `default_mode` | string | `"balance"` | Profil performa default saat tidak ada game yang aktif di foreground (`fast`, `performance`, `balance`, `powersave`). |
-
-### `[cpu]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `default_governor` | string | tidak ada (**wajib**) | CPU governor yang diterapkan untuk profil Balance (`schedutil`, `walt`, dll.). |
-
-### `[dnd]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `default_enable` | bool | tidak ada (**wajib**) | Status default mode Do-Not-Disturb saat game baru ditambahkan melalui `ADD_GAME`. |
-
-### `[window]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `auto_rotation` | bool | `false` | Mengontrol apakah sensor rotasi layar otomatis Android diizinkan aktif. Nilai default `false` mengunci orientasi layar ke mode Portrait (`freeze_display_rotation(0, 0)`), mencegah layar mendadak miring saat HP digunakan sambil berbaring/tiduran. Jika disetel `true`, sensor accelerometer Android dibiarkan berotasi otomatis (`thaw_display_rotation(0)`). |
-
-### `[fas]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `enabled` | bool | tidak ada (**wajib**) | Sakelar utama untuk Frame-Aware Scheduling. |
-| `default_mode` | string | tidak ada (**wajib**) | Memilih preset mode `[modes.*]` yang aktif untuk FAS. |
-| `thermal_threshold` | float (°C) | tidak ada (**wajib**) | Batas suhu termal fallback untuk pemicu `Reduce` FAS. |
-| `poll_interval_ms` | integer (ms) | `100` | Batas waktu polling frame eBPF (dibatasi pada rentang `[1, 500]` ms). |
-| `target_fps` | integer | `60` | Target global FAS saat game tidak memiliki target FPS per-game. |
-
-### `[dynamic_governor]`
-
-| Kunci | Tipe Data | Default | Keterangan & Makna |
-| --- | --- | --- | --- |
-| `enabled` | bool | `true` | Mengaktifkan klasifikasi bottleneck dinamis (GPU vs CPU). |
-| `cv_threshold` | float | `0.15` | Ambang koefisien variasi untuk memisahkan beban GPU dan CPU. |
-| `debounce_frames` | integer | `3` | Jumlah frame stabil yang diperlukan sebelum beralih kelas bottleneck. |
-
-### `[modes.*]`
-
-Setiap tabel mendefinisikan konfigurasi mode FAS (`powersave`, `balance`, `performance`, `fast`):
-
-| Kunci | Tipe Data | Keterangan |
+| Kunci | Nilai bawaan | Pemakaian runtime |
 | --- | --- | --- |
-| `margin` | float (fps) | Headroom FPS yang dikurangi dari target untuk mode aktif. `fast` menggunakan `margin = 0.0`. Format per-mode ini diadopsi dari [fas-rs](https://github.com/shadow3aaa/fas-rs). |
-| `thermal_threshold` | float (°C) | Batas suhu termal spesifik untuk mode tersebut; di atas suhu ini, FAS memaksa `Reduce`. |
+| `daemon.log_level` | `"info"` | Filter tracing saat startup; gunakan `auriyactl set-log debug` untuk perubahan langsung |
+| `daemon.check_interval_ms` | `2000` | Jeda timer normal, minimal 100 ms; tick game memakai 500 ms dan tick saat suspensi 2000 ms |
+| `daemon.default_mode` | `"balance"` | Mode cadangan konfigurasi; pemilihan profil runtime juga memakai `active_mode` bersama |
+| `cpu.default_governor` | `"schedutil"` | Governor untuk balance; gunakan governor yang tersedia pada perangkat |
+| `dnd.default_enable` | `true` | Mengizinkan DnD bersama `enable_dnd` per game; nilainya juga disalin sebagai default IPC tambah game saat startup |
+| `window.auto_rotation` | `false` | Mengunci portrait jika false; melepas rotasi jika true, kecuali game meminta `freeze_rotation` |
+| `walt.enabled` | `true` | Mengaktifkan tuning WALT yang didukung |
+| `walt.auto_tune` | `true` | Mengaktifkan tuning WALT otomatis |
+| `ceiling.default` | `"balance"` | Tingkat batas frekuensi CPU default |
+| `ceiling.low_freq_little_khz` | Tidak ditulis | Batas Low opsional untuk klaster little, dalam kHz |
+| `ceiling.low_freq_big_khz` | Tidak ditulis | Batas Low opsional untuk klaster big, dalam kHz |
+| `thermal.enabled` | `true` | Mengizinkan preset `sconfig` per game pada perangkat yang mendukung |
+| `thermal.default` | Tidak ditulis | Nilai mentah pemulihan `sconfig` opsional; jika kosong memakai nilai ROM yang direkam |
 
-## Perilaku Reload (Pemuatan Ulang)
+## Kontrol penjadwalan frame
 
-| Kunci | Dimuat Ulang Secara Live? | Efek yang Terjadi |
-| --- | :---: | --- |
-| `cpu.default_governor` | Ya | Memperbarui `balance_governor`; langsung diterapkan jika profil aktif adalah Balance. |
-| `daemon.default_mode` | Ya | Memperbarui profil fallback untuk tick berikutnya. |
-| `daemon.check_interval_ms` | Ya | Memperbarui interval waktu tidur loop tick berikutnya. |
-| `[fas]` / `[dynamic_governor]` / `[modes.*]` | Ya | Memperbarui parameter tuning `FasController` secara langsung via `set_tuning`. |
-| Lainnya | Tidak | Diterapkan hanya saat startup daemon. |
+| Kunci | Nilai bawaan | Pemakaian runtime |
+| --- | --- | --- |
+| `fas.enabled` | `true` | Mengizinkan FAS jika controller tersedia |
+| `fas.default_mode` | `"balance"` | Pilihan awal `FasTuning::from_settings`; tuning dalam sesi memakai `FasTuning::for_mode` sesuai profil aktif |
+| `fas.thermal_threshold` | `90.0` | Ambang suhu cadangan jika mode tuning tidak memiliki tabel yang cocok |
+| `fas.poll_interval_ms` | `100` | Parameter polling aliran Kala; dibatasi 1 sampai 500 ms |
+| `fas.target_fps` | `60` | Nilai konfigurasi yang dibaca; daemon saat ini menginisialisasi target dari mode layar dan memilih target sesi di `pipeline/fas.rs` |
+| `dynamic_governor.enabled` | `true` | Mengaktifkan klasifikasi bottleneck; saat dimatikan boost memakai klasifikasi seimbang |
+| `dynamic_governor.cv_threshold` | `0.22` | Ambang koefisien variasi untuk klasifikasi |
+| `dynamic_governor.debounce_frames` | `3` | Lama bertahan sebelum kelas bottleneck baru diterima |
+| `modes.<name>.margin` | Lihat template | Margin FPS yang dikurangi dari target terpilih |
+| `modes.<name>.thermal_threshold` | Lihat template | Ambang suhu FAS per mode |
 
-## Sinkronisasi Skema (Rust ↔ Aplikasi)
+Jika game tidak memiliki `target_fps`, pipeline FAS saat ini mengambil kandidat dari refresh rate layar yang didukung, menyaringnya berdasarkan batas refresh rate terpasang, lalu memakai 60 jika daftar kosong. Jendela mengambang yang terdeteksi memakai target FAS 30 FPS. Angka ini mengatur penjadwal; game belum tentu merender pada kecepatan tersebut.
 
-`TomlParser.kt` di aplikasi Android menguraikan dan menuliskan kembali seluruh kunci di atas. Menambahkan atau menghapus kunci konfigurasi harus dilakukan di **kedua sisi** (struct Rust + model Kotlin + default `settings.toml`), agar setelan tidak hilang atau diabaikan.
+## Perilaku reload
+
+Pengawas direktori memanggil `Daemon::reload_settings` di `src/daemon/engine/mod.rs` lalu memicu tick. Proses ini memperbarui governor balance, mode konfigurasi, interval normal, setelan WALT, konfigurasi batas frekuensi, dan settings bersama. Controller FAS yang sudah ada menerima tuning lewat `set_tuning` jika lock tersedia; pemrosesan sesi juga menyegarkan tuning setelah reload.
+
+Mengubah `fas.enabled` tidak membuat controller yang belum ada. Lakukan restart setelah mengaktifkan FAS jika saat startup FAS mati, atau setelah mengubah `fas.poll_interval_ms`, karena nilai tersebut dipakai oleh aliran eBPF yang sudah dibuat. Reload file tidak memuat ulang filter tracing. Default DnD untuk IPC tambah game tetap memakai nilai yang disalin saat startup. Rotasi dan termal membaca settings bersama ketika jalur penerapannya berjalan; reload tidak membuat ulang seluruh daemon.
+
+`auriyactl reload` mengirim IPC `RELOAD`. Handler-nya memuat ulang daftar game serta menyegarkan governor balance dan status WALT. Cakupannya lebih sempit daripada reload engine dari pengawas settings.
+
+## Parser dan keselarasan Android
+
+`Settings::load` membuat file yang hilang dari default Rust jika memungkinkan. Semua bagian teratas memiliki default serde. Field di dalam bagian yang ditulis tetap bisa wajib. Kesalahan parsing dicatat lalu fungsi mengembalikan `Settings::default()`, jadi daemon yang berhasil menyala bisa memakai setelan hasil pemulihan. Gunakan `auriyactl config validate` untuk mendeteksi input yang salah.
+
+Kunci yang tidak dikenal diabaikan. Model Kotlin dan parser ada di `android/app/src/main/kotlin/dev/auriya/shared/`. Konstruktor `FasConfig` Kotlin saat ini masih memakai default polling 300 ms, sedangkan nilai awal parser, default Rust, dan template memakai 100 ms. Nilai cadangan saat polling dan CV salah format juga berbeda. Pertahankan nilai valid yang ditulis secara eksplisit dan jangan menganggap semua konstruktor atau jalur pemulihan sama dengan template.
+
+Sumber: `src/core/config/settings.rs`, `src/core/fas/tuning.rs`, `src/daemon/pipeline/fas.rs`, `src/daemon/context/gamelist.rs`, dan `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.

@@ -1,38 +1,26 @@
 ---
-title: "Menjalankan Pertama Kali"
+title: "Penggunaan pertama"
+description: "Menghubungkan manajer, memeriksa daemon, dan mengaktifkan fitur opsional."
 ---
-Setelah menginstal dan me-reboot perangkat, buka aplikasi **Auriya** dari peluncur aplikasi (launcher). Halaman ini menjelaskan apa yang terjadi saat pertama kali dijalankan.
 
-:::note Batasan Halaman Ini
-Proses onboarding aplikasi manajer (pilihan tema, navigasi) adalah fitur UI di `android/app`. Kontrak runtime sistem adalah: aplikasi bertindak sebagai klien dari daemon root dan membutuhkan izin akses root agar dapat berfungsi penuh.
-:::
+## Menghubungkan manajer
 
-## Apa yang Terjadi Saat Pertama Kali Dijalankan
+Setelah instalasi dan reboot, buka Auriya lalu berikan akses root. Service boot menyalakan daemon secara mandiri dari aplikasi. Akses root diperlukan untuk mengelola konfigurasi terbatas dan operasi daemon; aplikasi dapat mencoba soket langsung untuk telemetri.
 
-1. **Otorisasi Root**: Aplikasi manajer mengontrol daemon melalui Unix socket `/dev/socket/auriya.sock` serta membaca/menulis konfigurasi di `/data/adb/.config/auriya` — seluruhnya merupakan jalur yang dilindungi izin root. Tanpa izin root, aplikasi tidak dapat memantau status ataupun mengubah setelan.
-2. **Daemon Sudah Berjalan di Latar Belakang**: Berbeda dengan aplikasi tweak biasa, daemon Auriya **tidak** dimulai oleh aplikasi Android — melainkan dijalankan saat booting oleh skrip `module/service.sh` (lihat [Instalasi → Setelah Reboot](/id/getting-started/installation/#setelah-reboot-perangkat)).
-3. **Preferensi Tampilan**: Disimpan secara lokal oleh aplikasi untuk peluncuran berikutnya.
+Pastikan aplikasi menampilkan informasi daemon saat ini sebelum mengubah profil. Terminal root dapat memeriksa koneksi:
 
-## Memverifikasi Status Berjalan
-
-Jika Anda memiliki akses CLI terminal, cara tercepat untuk memeriksa status adalah melalui IPC:
-
-```console
-$ auriyactl ping
- Daemon is alive (PONG)
-
-$ auriyactl status
-   	   Auriya Daemon Status
-Daemon: Running
-
-    Enabled:  true
-    Games:    3 configured
-    FPS:      59.8 SOURCE=ebpf
+```sh
+auriyactl ping
+auriyactl status
+auriyactl config validate
 ```
 
-Jika muncul `Daemon: Not running`, berarti urutan boot mengalami kendala — periksa `/data/adb/auriya/daemon.log` ([Debugging](/id/development/debugging/)). Daftar perintah selengkapnya dapat dilihat di [Referensi perintah](/id/reference/commands/).
+`ping` seharusnya melaporkan `PONG` lewat pesan status CLI. Jika daemon tidak terhubung, ikuti [debugging](/id/development/debugging/) sebelum mengubah tuning.
 
-## Langkah Selanjutnya
+## Mengaktifkan fitur opsional
 
-- [Konfigurasi](/id/getting-started/configuration/) — menyesuaikan perilaku global dan per-game.
-- [Ringkasan arsitektur](/id/architecture/overview/) — memahami bagaimana setiap komponen bekerja bersama.
+Tambahkan paket game di manajer lalu pilih profilnya. Perhatikan permintaan izin notifikasi dan pengecualian optimasi baterai saat memakai layanan latar belakang. HUD mengambang memerlukan izin overlay. Preferensi rekaman adalah setelan aplikasi yang terpisah dari TOML profil game daemon.
+
+Buka game terdaftar, lalu periksa telemetri. FPS, suhu, atau field GPU yang kosong bisa menunjukkan sumber data tidak didukung. Bandingkan dengan `auriyactl doctor` dan [batas telemetri](/id/reference/stats-api/).
+
+Lanjutkan ke [konfigurasi](/id/getting-started/configuration/) dan [tuning performa](/id/getting-started/performance-tuning/).

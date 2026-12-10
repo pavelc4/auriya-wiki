@@ -1,71 +1,35 @@
 ---
-title: "Tuning Performa"
+title: "Tuning performa"
+description: "Memilih target game dan membandingkan perubahan lewat telemetri yang tersedia."
 ---
-Panduan praktis untuk memilih setelan performa terbaik sesuai kebutuhan Anda. Untuk spesifikasi mendalam mengenai tipe data, nilai default, dan perilaku internal daemon, lihat [referensi settings](/id/reference/settings/) dan [referensi gamelist](/id/reference/gamelist/).
 
-:::tip Gunakan Aplikasi Manajer
-**Seluruh pengaturan pada halaman ini dapat dikonfigurasi melalui aplikasi manajer Auriya.** Anda tidak perlu membuka terminal atau mengedit file secara manual.
-:::
+## Mulai dari target yang didukung
 
-## Dua Tingkatan Konfigurasi
+Pilih batas FPS game yang bisa dipertahankan perangkat, lalu pilih refresh rate layar yang sesuai. Permintaan refresh rate tidak membuka batas FPS game. Periksa `auriyactl get-rates`, setelan game, dan telemetri nyata sebelum menaikkan target.
 
-| Tingkatan | Mengatur | Lokasi Pengeditan di Aplikasi |
+`mode` game memilih profil dasar. Governor dan sakelar game menentukan perilaku sistem yang diminta. FAS menambahkan keputusan berbasis frame jika Kala tersedia; angka FPS dari sumber lain belum membuktikan FAS aktif.
+
+## Nilai tuning FAS
+
+| Mode | Margin bawaan, FPS | Ambang bawaan, °C |
 | --- | --- | --- |
-| **Global** (`settings.toml`) | Default daemon, perilaku FAS, batas termal | Layar Settings / Konfigurasi |
-| **Per-Game** (`gamelist.toml`) | Governor CPU, target FPS, refresh rate, mode profil, batas frekuensi | Entri masing-masing game di layar Games |
+| `powersave` | 5.0 | 80.0 |
+| `balance` | 2.0 | 90.0 |
+| `performance` | 1.0 | 95.0 |
+| `fast` | 0.0 | 95.0 |
 
-Override per-game memiliki prioritas tertinggi saat game tersebut aktif di latar depan (foreground); nilai global berlaku untuk kondisi lainnya.
+Controller mengurangi target dengan margin. Pemrosesan sesi saat ini memilih tuning sesuai profil aktif lewat `FasTuning::for_mode`; `fas.default_mode` menyediakan tuning awal. Ambang ini adalah input controller, bukan rekomendasi suhu baterai atau permukaan yang aman. Pilihan sensor, batas ROM, dan pendinginan fisik tetap berpengaruh.
 
-## Frame-Aware Scheduling (FAS)
+Nilai dynamic governor bawaan adalah `cv_threshold = 0.22` dan `debounce_frames = 3`. Ubah saat menyelidiki perilaku klasifikasi, lalu bandingkan beban kerja yang sama. Nilai ini tidak menjanjikan FPS atau penghematan daya tertentu.
 
-FAS mengamati timing frame secara real-time melalui eBPF Kala dan secara dinamis menyesuaikan frekuensi CPU/GPU untuk mempertahankan target FPS dengan konsumsi daya seefisien mungkin. FAS hanya berjalan untuk **game yang terdaftar di whitelist** dan saat probe eBPF tersedia (lihat [Deteksi FPS](/id/internals/fps-detection/) dan [Kala](/id/internals/kala-research/)).
+## Pilihan per game
 
-### Mode FAS (Parameter `margin`)
+Gunakan `target_fps`, `refresh_rate`, `mode`, dan `cpu_governor` sebagai dasar. Aktifkan DnD, lock Wi-Fi, lock status bar, touch boost, Power HAL, penguncian rotasi, dan penonaktifan getaran sesuai kebutuhan. `thermal_preset` adalah override `sconfig` vendor yang didukung. Batas frekuensi diatur global; tidak ada kunci `ceiling` per game.
 
-Perilaku FAS ditentukan oleh **mode**. Setiap mode memiliki nilai `margin` (headroom FPS) ditambah `thermal_threshold`. `fas.default_mode` menentukan mode mana yang aktif. **Margin lebih kecil = lebih agresif** (menaikkan clock lebih cepat agar FPS stabil di target); **margin lebih besar = lebih tenang** (mengizinkan penurunan sedikit di bawah target untuk menghemat baterai/suhu).
+Target FPS yang tidak diisi memakai kandidat refresh rate layar pada pipeline FAS. Rust juga mendukung array, tetapi parser TOML manajer saat ini hanya mempertahankan bilangan tunggal. Lihat [profil game](/id/reference/gamelist/) sebelum memakai array.
 
-| Mode | `margin` | `thermal_threshold` | Karakteristik Performa |
-| --- | --- | --- | --- |
-| `powersave` | 5.0 | 80 °C | Paling hemat daya & dingin; mentoleransi FPS turun di bawah target |
-| `balance` | 2.0 | 90 °C | **Default** — FPS stabil dengan suhu terkendali |
-| `performance` | 1.0 | 95 °C | Mengejar target FPS secara ketat |
-| `fast` | 0.0 | 95 °C | Margin nol — responsivitas frame maksimal |
+## Terapkan dan bandingkan
 
-Nilai bawaan ini selaras dengan preset upstream [fas-rs](https://github.com/shadow3aaa/fas-rs) yang menjadi dasar adaptasi pengontrol FAS Auriya.
+Pengawas settings dapat memperbarui tuning controller FAS yang sudah ada. Lakukan restart untuk membuat ulang aliran eBPF setelah mengubah interval polling, atau membuat controller yang mati saat startup. Lihat [batas reload](/id/reference/settings/#perilaku-reload).
 
-### Rekomendasi Pengaturan Sesuai Kebutuhan
-
-| Tujuan Anda | `fas.default_mode` | Catatan |
-| --- | --- | --- |
-| Penggunaan Harian Seimbang | `balance` | Biarkan seluruh pengaturan pada nilai default. |
-| Kelancaran Maksimal (Game Kompetitif) | `performance` | Frame pacing lebih ketat; suhu dan baterai sedikit lebih tinggi. |
-| Latensi Terendah | `fast` | Hanya jika pendinginan perangkat Anda mencukupi (batas suhu 95 °C). |
-| Sesi Bermain Lama / Baterai Hemat | `powersave` | Menerima sedikit penurunan FPS agar suhu tetap dingin. |
-
-:::note Perubahan Tuning FAS Berlaku Saat Restart Daemon
-Perubahan pada `[fas]`, `[dynamic_governor]`, dan `[modes.*]` dibaca saat startup daemon. Setelah mengubahnya, lakukan restart daemon (melalui aplikasi atau `auriyactl restart`). Kunci `cpu.default_governor` dan `daemon.default_mode` berlaku secara live tanpa restart.
-:::
-
-## Tuning Khusus Per-Game
-
-Pada layar Games, setiap game yang terdaftar di whitelist dapat dikonfigurasi secara mandiri:
-
-| Field | Fungsi | Contoh Nilai Umum |
-| --- | --- | --- |
-| `target_fps` | Target FPS untuk FAS; nilai tunggal (`120`) atau array langkah (`[60,90,120]`) | Batas FPS game, misal `120` |
-| `cpu_governor` | Governor CPU saat game ini berjalan | `performance` atau `walt` |
-| `mode` | Profil statis: `powersave` / `balance` / `performance` / `fast` | `performance` atau `fast` untuk game berat |
-| `refresh_rate` | Target refresh rate layar (Hz) | Samakan dengan `target_fps` |
-| `ceiling` | Batas atas frekuensi (Low/Balance) | Biarkan default kecuali throttling |
-| `enable_dnd` | Mode Jangan Ganggu saat bermain | `true` untuk fokus bermain |
-
-**Rekomendasi awal untuk game berat:** `mode = performance` (atau `fast`), `target_fps` = batas frame game (misal `120`), `refresh_rate` = `120`, `cpu_governor = performance`. Jika perangkat terasa terlalu panas, ubah ke `balance`.
-
-Format array pada `target_fps` (`[60, 90, 120]`) memungkinkan FAS menyesuaikan target secara adaptif saat game berganti frame rate antara menu lobi dan saat pertandingan.
-
-## Profil Mode dan Tuning FAS
-
-- **Mode Profil** — `powersave` / `balance` / `performance` / `fast` (4 mode). Mengatur governor CPU, mode performa GPU, dan tweak kernel. Dipilih per-game via `mode`, atau secara global via `daemon.default_mode`.
-- **Mode Tuning FAS** — `powersave` / `balance` / `performance` / `fast` (4 mode). Merupakan preset `margin` + `thermal_threshold` untuk algoritma controller FAS.
-
-Mode profil menentukan baseline sistem, sedangkan preset tuning FAS mengatur seberapa agresif algoritma mengejar target frame di atas baseline tersebut.
+Ubah satu setelan setiap kali dan ulangi adegan game yang sama. Catat FPS low, simpangan waktu frame, suhu, dan data baterai jika sumbernya tersedia. Snapshot cadangan dengan satu sampel FPS tidak bisa membuktikan persentil waktu frame, dan rekaman singkat belum mewakili kondisi termal sesi panjang.

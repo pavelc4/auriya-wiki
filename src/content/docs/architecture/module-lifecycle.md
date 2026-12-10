@@ -1,71 +1,34 @@
 ---
-title: "Module Lifecycle"
+title: "Module lifecycle"
+description: "How the module is packaged, installed, started, updated, and removed."
 ---
-From CI packaging to flash time, boot, and clean uninstallation: this document traces the complete lifecycle of the Auriya root module payload.
 
-:::info Verified against source
-`module/customize.sh`, `module/service.sh`, `module/uninstall.sh`, and `.github/actions/package-module/action.yml`.
-:::
+## Packaging
 
-## 1. Package (CI / CD)
+`.github/actions/package-module/action.yml` copies the module template into `build/release/module/`. Configuration templates from `toml/*.toml` go into its `config/` directory. Rust binaries are staged in `libs/aarch64/`, the manager APK in `libs/app/auriya-app.apk`, and binary checksums in `checksums.sha256` beside the binaries.
 
-GitHub Actions builds a self-contained, immutable flashable ZIP:
-1. Compiles `auriya` daemon and `auriyactl` CLI for `aarch64-linux-android` with full symbol stripping.
-2. Compiles `auriya-app.apk` (Jetpack Compose manager app) via `./gradlew :app:assembleRelease`.
-3. Packages files into `build/release/module/`:
-   - `module.prop` (populated with release version and commit hash).
-   - `icon.png` (192x192 module icon for KernelSU / Magisk / APatch).
-   - `service.sh`, `customize.sh`, `action.sh`, `uninstall.sh`.
-   - `settings.toml`, `gamelist.toml`.
-   - `libs/aarch64/` (`auriya`, `auriyactl`, `checksums.sha256`).
-   - `libs/app/` (`auriya-app.apk`).
-4. Strips `.placeholder` files and compresses the archive using 7-Zip (`Deflate -mx=9`).
-5. Generates an accompanying `.sha256` checksum asset.
+The action requires the daemon binary. Missing CLI or APK files produce warnings. It builds `auriya-<version>-<commit-count>-<short-SHA>-<build_type>.zip` and a ZIP checksum. Release packaging also keeps a standalone `auriya-app.apk`. See [CI/CD](/development/ci-cd/) for workflow behavior.
 
-The release artifact is named `auriya-<version>-<commit-count>-<hash>-release.zip`.
+## Installation
 
-## 2. Extraction (Root Manager)
+`module/customize.sh` checks for `arm64` and Android API 33 or newer before deploying the payload. It checks available binary checksums when a checksum tool is present, copies binaries to the module's `system/bin/`, and attempts `pm install -r -d -g` for the manager APK.
 
-When flashed in KernelSU, Magisk, or APatch, the root manager extracts the ZIP archive directly into `$MODPATH` (`/data/adb/modules/auriya`).
+The installer seeds `settings.toml`, `gamelist.toml`, and `blacklist.toml` under `/data/adb/.config/auriya/` only when each file is absent. Existing configuration survives an update. It sets permissions, applies supported SELinux rules, creates KernelSU/APatch binary symlinks when their directories exist, and removes the staging payload.
 
-## 3. Installation (`customize.sh`)
+## Boot startup
 
-Executed during the flashing process:
-1. **Architecture Check**: Verifies that `$ARCH == "arm64"`; aborts on unsupported architectures.
-2. **Integrity Verification**: Checks SHA256 checksums of `auriya` and `auriyactl` against `checksums.sha256`.
-3. **Binary Deployment**:
-   - Copies `auriya` to `$MODPATH/system/bin/auriya` (mode `0755`).
-   - Copies `auriyactl` to `$MODPATH/system/bin/auriyactl` (mode `0755`).
-4. **Manager App Installation**:
-   - Installs `libs/app/auriya-app.apk` directly via `pm install -r -g`.
-5. **Staging Cleanup**:
-   - Runs `rm -rf "$MODPATH/libs"` to delete the temporary staging directory, leaving zero leftover install files.
-6. **Configuration Deployment**:
-   - Creates `/data/adb/.config/auriya/`.
-   - Moves default `settings.toml` and `gamelist.toml` into `/data/adb/.config/auriya/` **only if they do not already exist**, preserving existing user customizations across updates.
-   - Removes config templates from `$MODPATH`.
-7. **Root Manager PATH Integration**:
-   - Symlinks `auriya` and `auriyactl` into `/data/adb/ksu/bin` and `/data/adb/ap/bin` for direct shell execution without full paths.
-8. **Permission Hardening**:
-   - Sets recursive permissions `0755` / `0644` across `$MODPATH`.
+`module/service.sh` waits for `sys.boot_completed`. If it had to wait, it adds a three-second grace period. After that it checks removal markers, applies SELinux rules, resolves the daemon binary, refreshes symlinks, stops stale instances, and removes the old socket.
 
-## 4. Boot Startup (`service.sh`)
+It launches the daemon without configuration flags, using `setsid` when available or `nohup` otherwise. Output is appended to `/data/adb/auriya/daemon.log`. The daemon loads its installed configuration paths internally.
 
-Executed on every device boot by the root manager's late-start service trigger:
-1. **Removal Check**: Verifies if the module is flagged for removal. If so, triggers `uninstall.sh` and exits immediately.
-2. **Boot Synchronization**: Polls `sys.boot_completed` until Android initialization finishes, followed by a 3-second grace period.
-3. **Instance Cleanup**: Terminates any lingering `auriya` processes and unlinks stale socket files `/dev/socket/auriya.sock`.
-4. **Daemon Launch**: Launches the daemon non-blocking in the background:
-   ```sh
-   nohup "$AURIYA_BIN" --settings "$SETTINGS_CFG" --gamelist "$GAMELIST_CFG" >/dev/null 2>&1 &
-   ```
-5. **Readiness Probe**: Waits up to 5 seconds to verify that `pidof auriya` is running and `/dev/socket/auriya.sock` is open and responsive.
+The script checks process existence and socket existence for up to five seconds. A running process with a pending socket is reported separately. This probe does not send an IPC request; use `auriyactl ping` to check responsiveness.
 
-## 5. Uninstallation (`uninstall.sh`)
+## Runtime and updates
 
-Executed when the module is deleted from the root manager:
-1. Stops the `auriya` daemon process gracefully (`SIGTERM`, escalating to `SIGKILL` if unresponsive).
-2. Force-stops and uninstalls `dev.auriya.app` via `pm uninstall`.
-3. Removes `/dev/socket/auriya.sock`.
-4. Cleans `/data/adb/.config/auriya` and runtime log directory `/data/adb/auriya`.
-5. Removes symlinks from `/data/adb/ksu/bin` and `/data/adb/ap/bin`.
+`src/main.rs` installs panic/signal diagnostics, checks root, takes a file lock, and loads configuration before starting the engine. The engine handles termination signals and staged module updates, releasing session overrides during graceful shutdown. The manager app can connect after startup; it is not required to start the daemon.
+
+## Removal
+
+`module/uninstall.sh` sends TERM to the daemon, waits up to five seconds, then escalates to KILL. It removes both `dev.auriya.app` and `dev.auriya.app.debug` when installed, deletes the socket, configuration, logs, binary symlinks, and matching temporary files. It asks the user to wait until cleanup finishes before rebooting.
+
+Export recordings or diagnostics you want to keep before uninstalling. App removal and deletion of `/data/adb/auriya/` remove local evidence used for troubleshooting.

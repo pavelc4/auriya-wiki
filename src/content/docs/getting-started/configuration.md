@@ -1,69 +1,32 @@
 ---
 title: "Configuration"
+description: "Choose where to edit settings and understand how changes reach the daemon."
 ---
-:::tip Configure everything from the manager app
-**You do not need to edit any files by hand.** The Auriya manager app is the
-intended way to change every setting global behavior and per-game overrides
-alike. Open the app, change what you want, and it writes the config for you; the
-daemon picks it up automatically. The file details below are for understanding
-and power-user fallback only a normal setup never touches a terminal or a text
-editor. For which values to choose, see [Performance tuning](/getting-started/performance-tuning/).
-:::
 
-Under the hood Auriya reads TOML files under `/data/adb/.config/auriya/`:
+## Configuration files
 
-| File | Scope | Full reference |
-| --- | --- | --- |
-| `settings.toml` | **Global** daemon, window, and scheduler defaults | [settings.toml reference](/reference/settings/) |
-| `gamelist.toml` | **Per-app** whitelist and overrides | [gamelist.toml reference](/reference/gamelist/) |
-| `blacklist.toml` | **Exclusion** list bypassing eBPF uprobe hooks (anti-tamper/RASP) | [blacklist.toml reference](/reference/blacklist/) |
+The manager app provides controls for global settings and game profiles. Root users can also edit the installed TOML files directly.
 
-This page is the orientation; the reference pages are the source of truth for
-every key (type, default, whether the daemon actually consumes it, and evidence).
+| File under `/data/adb/.config/auriya/` | Purpose |
+| --- | --- |
+| `settings.toml` | Global daemon, frame scheduling, WALT, thermal, and rotation settings |
+| `gamelist.toml` | Exact package names and per-game settings |
+| `blacklist.toml` | Custom exclusions from frame-probe attachment |
 
-## Dynamic Reload & Directory Watcher
-
-Auriya features a built-in, low-overhead background **Inotify Directory Watcher** running on a dedicated thread (`auriya-config-watcher`) that monitors `/data/adb/.config/auriya/`:
-
-- **Atomic File Detection** — Captures both standard `Modify` events and atomic rename `Create` events (e.g. write-to-temp-then-rename workflows used by Android file writers and editors).
-- **Settings Dynamic Reload** — Modifications to `settings.toml` immediately trigger `daemon.reload_settings()` and an instant scheduler tick. Runtime keys like `cpu.default_governor`, `daemon.default_mode`, and `daemon.check_interval_ms` apply on the fly without restarting the daemon.
-- **Resilient Gamelist Reload** — When `gamelist.toml` changes, the watcher safely loads the new configuration into the daemon's atomic shared memory (`Arc<RwLock<Arc<GameList>>>`) with a retry loop (up to 3 retries with backoff) to guard against partial in-flight writes, rebuilds the active process whitelist, and wakes the scheduling loop immediately.
+Templates live in `toml/` in the source repository. Existing installed files survive module updates, so an update does not automatically replace old values with new template defaults.
 
 ## How edits reach the daemon
 
-- **From the manager app (recommended)** — The app writes both files, and for the
-  game list the daemon also rewrites it in response to app commands. The directory
-  watcher detects these updates instantly. This is the primary, supported path
-  and covers every setting.
-- **From the CLI** — `auriyactl` mutates the game list over IPC (`add-game`,
-  `remove-game`, and raw `UPDATE_GAME`) and can trigger a settings reload with
-  `auriyactl reload`. It has **no** command to edit individual `settings.toml`
-  keys. See [Command reference](/reference/commands/).
-- **By hand (fallback)** — You *can* edit the files directly with a root text editor.
-  The directory watcher will automatically pick up your edits and reload them live;
-  running `auriyactl reload` is also available as an explicit trigger.
+The configuration watcher observes Modify/Create events in the directory, including supported rename-based saves. A settings change triggers the engine reload and a tick. Game-list changes publish a new shared list, rebuild the whitelist, and trigger evaluation. The game-list loader tries up to three times with two-second gaps if parsing fails.
 
-## Two things to know before editing
+The manager writes TOML; the CLI can mutate supported game fields using `add-game`, `update-game`, and `remove-game`. `auriyactl config show`, `config path`, and `config validate` inspect configuration. There is no CLI command to set an arbitrary global key.
 
-1. **Live configuration updates.** `cpu.default_governor`, `daemon.default_mode`,
-   `daemon.check_interval_ms`, and the FAS block (`[fas]`, `[dynamic_governor]`,
-   `[modes.*]`) are re-read live when `settings.toml` is modified and updated directly
-   via `FasController::set_tuning`. The directory watcher safely captures atomic writes.
-2. **`fas.default_mode` picks the active `[modes.*]`.** Only the mode it names
-   drives FAS margin/thermal; the other `[modes.*]` blocks are inactive until
-   selected. See [settings → `[modes.*]`](../reference/settings#modes).
+`auriyactl reload` reloads the game list, balance governor, and WALT state through IPC. It does not perform every operation of the engine settings watcher. See [reload behavior](/reference/settings/#reload-behavior) for controller recreation and startup-only state.
 
-## Invalid values
+## Invalid or unsupported values
 
-There is no `deny_unknown_fields`, so unknown keys are **silently ignored** and
-some fields fall back to defaults rather than erroring (e.g. an unknown game
-`mode` resolves to Performance, an unparseable `ceiling` is dropped). A malformed
-`settings.toml` **aborts daemon startup**; a malformed `gamelist.toml` does too,
-but a *missing* game list is treated as empty. Details in the reference pages.
+Unknown Rust configuration keys are ignored. A malformed settings file logs an error and falls back to Rust defaults. A malformed game-list file fails startup; failed runtime reloads keep the prior list. Validate after manual edits so recovery does not hide a typo.
 
-## Next
+The Rust game parser supports FPS arrays, while the current Kotlin parser supports only a single target. App saves can drop an array value. See [game profiles](/reference/gamelist/) before mixing manual array edits with app saves.
 
-[Performance tuning](/getting-started/performance-tuning/) — which values to choose ·
-[settings.toml reference](/reference/settings/) ·
-[gamelist.toml reference](/reference/gamelist/) ·
-[Profile scheduler](/internals/profile-scheduler/).
+Use [performance tuning](/getting-started/performance-tuning/) to choose values, [settings](/reference/settings/) for global keys, and [blacklist](/reference/blacklist/) for probe exclusions.

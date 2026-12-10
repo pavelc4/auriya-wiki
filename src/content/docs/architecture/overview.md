@@ -1,117 +1,62 @@
 ---
-title: "Architecture Overview"
+title: "Architecture overview"
+description: "How Auriya's daemon, manager app, and CLI share work and state."
 ---
-Auriya is a rooted Android performance optimization system composed of two coordinated runtime planes: a modern Jetpack Compose manager application and an `aarch64` Rust daemon. The daemon directly interacts with kernel interfaces (`/proc`, `/sys`) and Android system services via **Native Binder IPC** (`rsbinder`), executing real-time scheduling decisions and zero-disk telemetry streaming.
+
+Auriya 2.2.2 runs a Rust daemon as root on Android 13 or newer. The Compose manager app and `auriyactl` are clients of that daemon. The module starts it at boot, so automatic profiles keep working when the app is closed.
 
 ```mermaid
 flowchart TD
-    app["Android Manager (Jetpack Compose)"]
-    cli["Control CLI (auriyactl)"]
-    daemon["Auriya Rust Daemon (auriya)"]
-
-    subgraph rust_daemon ["Daemon Internal Architecture"]
-        binder["Native Binder Layer (IActivityManager, INotificationManager, etc.)"]
-        fas["FAS Engine (FrameBuffer, BottleneckDetector)"]
-        sched["Profile Pipeline (Ingest, Decide, Apply)"]
-        tweaks["System Tweak Layer (CPU, GPU, Thermal, Kernel)"]
-    end
-
-    kernel["/proc & /sys & /dev/binder"]
-
-    app <-->|Unix Domain Socket /dev/socket/auriya.sock| daemon
-    cli <-->|Unix Domain Socket| daemon
-    daemon --> binder
-    binder <-->|Direct RPC| kernel
-    daemon --> fas
-    fas --> sched
-    sched --> tweaks
-    tweaks --> kernel
+    accTitle: Auriya runtime components
+    accDescr: The manager and CLI send text commands to a Unix socket. The daemon evaluates policy, queues Binder actions, and collects telemetry in a blocking worker.
+    app["Compose manager"] <--> ipc["Unix socket and IPC handlers"]
+    cli["auriyactl"] <--> ipc
+    ipc <--> state["DaemonContext and CurrentState"]
+    events["Process, display, thermal, and file events"] --> engine["Daemon event loop"]
+    engine --> policy["Ingest, decide, apply"]
+    policy --> fas["FAS and profile actions"]
+    policy --> actuator["FIFO actuator thread"]
+    actuator --> binder["Android Binder services"]
+    fas --> kernel["Kernel interfaces"]
+    engine --> collector["Blocking telemetry worker"]
+    collector --> state
+    kernel --> collector
 ```
 
-The Android manager owns user configuration, interactive overlay presentation, and benchmark scrubbing. The Rust daemon owns long-running system observation, frame-aware scheduling, real-time telemetry, and hardware modulation. The `auriyactl` CLI provides a lightweight terminal interface for headless control and automation.
+## Runtime responsibilities
 
-## Binary Execution Workflow
+| Component | Owns | Source |
+| --- | --- | --- |
+| Daemon | Foreground tracking, policy, game sessions, hardware changes, and IPC | `src/daemon/` |
+| Manager app | Configuration screens, HUD, session recordings, and app preferences | `android/app/` |
+| Shared Kotlin package | Configuration models and TOML parsing inside the app module | `android/app/src/main/kotlin/dev/auriya/shared/` |
+| CLI | Terminal commands, monitoring, and diagnostics | `src/cli/` |
+| Root module | Installation, boot startup, and removal | `module/` |
 
-The installed module does not launch the daemon through the Android app. At boot, `module/service.sh` waits for Android's `sys.boot_completed`, stops any stale daemon instances, removes leftover socket files, and launches `/data/adb/modules/auriya/system/bin/auriya` with the installed settings and gamelist paths. Standard output and errors are captured cleanly via the zero-allocation logging engine directly into `/data/adb/auriya/daemon.log`.
+`src/core/` contains configuration, policy, frame processing, telemetry, and profile logic. `src/platform/` contains Binder, CPU/GPU, thermal, and vendor adapters. Some current core modules call platform helpers, including profile application and stats assembly. These directories describe responsibilities; the implementation does not enforce a pure domain boundary throughout.
 
-```mermaid
-flowchart TD
-    boot([Android boot completed]) --> svc["module/service.sh"]
-    svc --> c1["Stop stale auriya daemon"]
-    svc --> c2["Remove stale /dev/socket/auriya.sock"]
-    svc --> c3["Execute auriya daemon with --settings and --gamelist"]
-    c3 --> wait_ready{"Wait for socket & process<br/>(≤ 5s check)"}
-    wait_ready -->|ready| running([Daemon Running])
-    wait_ready -->|timeout| fallback["Log status and exit"]
+## Event loop and blocking work
 
-    running --> d1["Load settings.toml & gamelist.toml"]
-    running --> d2["Initialize zero-allocation DmesgLogger"]
-    running --> d3["Initialize Native BinderClient & ProcessObserver"]
-    running --> d4["Bind /dev/socket/auriya.sock"]
-    running --> d5["Start inotify configuration watchers"]
-    running --> d6["Enter Tokio event loop"]
-```
+`src/main.rs` uses `#[tokio::main]`, which selects Tokio's multithread runtime. `src/daemon/engine/loop.rs` runs the main `tokio::select!` loop. Each tick calls `ingest`, `decide`, and `apply`; the apply stage invokes FAS when policy requests it.
 
-## Structured Pipeline Cadence
+The event loop also wakes for Binder callbacks, PID exit, display and thermal events, configuration changes, module updates, and termination signals.
 
-The daemon event loop is driven by a single-threaded Tokio runtime, cleanly decoupled into an `ingest -> decide -> apply -> fas_tick` pipeline:
+| State | Timer delay |
+| --- | --- |
+| Active game | 500 ms |
+| Normal foreground use | `daemon.check_interval_ms`, shipped as 2000 ms and clamped to at least 100 ms |
+| Screen off or battery saver | 2000 ms |
 
-| Event Source | Result |
-| :--- | :--- |
-| **ProcessObserver Callback** | `IActivityManager` reports foreground change (`onForegroundActivitiesChanged`); immediate profile evaluation without polling. |
-| **Periodic Tick Timer** | 500 ms in an active game session; 5 seconds during balanced desktop state; 10 seconds when screen is turned off (`IPowerManager.isInteractive() == false`). |
-| **Settings / Gamelist Inotify** | Configuration reloaded asynchronously on disk save; governors and profile rules re-evaluated in-place. |
-| **Unix Domain Socket Request** | Client queries (`GET_STATS`, `SET_PROFILE`, `INJECT_APP`) processed and answered via JSON response envelope. |
-| **SIGINT / SIGTERM** | Graceful shutdown: releases hardware locks, clears ceiling overrides, detaches observers, and unbinds socket. |
+These are timer delays between iterations, not guaranteed sample periods. Events can trigger earlier ticks, and processing takes time.
 
-## Profile Decision Workflow
+`publish_telemetry` updates session state, then schedules CPU/GPU/thermal collection with `spawn_blocking`. An atomic flag allows one collection job at a time. Screen-off ticks skip that collection. FPS is sampled at most once per daemon tick and reused by its consumers. Game-list readers share an `Arc<GameList>` snapshot instead of cloning every entry on each tick.
 
-The profile pipeline evaluates system state and app identity in strict priority order:
+`src/daemon/pipeline/actuator.rs` queues Binder actions on a dedicated thread. It processes accepted commands in FIFO order. The queue holds 64 commands; a full or closed queue logs a warning and drops the new command. Enqueuing an action does not confirm that Android applied it.
 
-```mermaid
-flowchart TD
-    tick([Pipeline Tick Triggered]) --> check_screen{"Screen OFF or<br/>Battery Saver ON?"}
-    check_screen -->|yes| p_powersave["POWERSAVE + Low ceiling<br/>+ restore standard DnD"]
-    check_screen -->|no| check_fg{"Foreground package<br/>registered in gamelist.toml?"}
+## Profiles and frame control
 
-    check_fg -->|no| default_mode["Apply default mode (Balance)<br/>+ release game-owned state"]
-    check_fg -->|yes| check_same{"Same package &<br/>tracked PID alive?"}
+The available modes are `powersave`, `balance`, `performance`, and `fast`. Screen-off always selects powersave. Battery saver selects powersave for an unlisted foreground app; whitelisted games follow the game policy. Returning from screen-off forces the active game through entry again so its game state can be restored.
 
-    check_same -->|yes| check_fas{"FAS enabled &<br/>target FPS configured?"}
-    check_fas -->|yes| run_fas["Run FAS scaling decision (Controller tick)"]
-    check_fas -->|no| skip_reapply["Skip profile reapplication"]
+FAS needs a working Kala eBPF stream. The FPS meter can fall back to a SurfaceFlinger listener and then sysfs, so an FPS reading alone does not establish that FAS is running. Hardware support and vendor behavior determine which actions take effect.
 
-    check_same -->|no| enter_game["Enter Game Session<br/>1. Apply target profile (Performance/Fast)<br/>2. Set CPU/GPU frequency ceilings<br/>3. Switch display refresh rate<br/>4. Acquire low-latency Wi-Fi lock<br/>5. Set DnD priority filter"]
-```
-
-### Profile Modes
-
-Static profiles are applied according to mode definitions in [`src/core/profile/`](https://github.com/pavelc4/auriya/blob/main/src/core/profile):
-
-| Profile | Actions |
-| :--- | :--- |
-| **Fast** | Maximum responsiveness: sets aggressive governor, enables CPU boost, onlines all CPU cores, applies vendor performance hooks, sets GPU high-performance devfreq, optimizes memory/I/O queues, and sets process affinity. |
-| **Performance** | Balanced high-tier gaming: sets performance governor, enables CPU boost, applies Snapdragon/MediaTek optimizations, sets GPU performance mode, and tunes scheduler latencies. |
-| **Balance** | Default system state: sets standard energy-aware governor, disables CPU boost, sets balanced GPU devfreq, restores kernel memory and storage scheduler defaults. |
-| **Powersave** | Battery conservation: sets CPU governor to `powersave`, lowers frequency ceilings, limits GPU clocks, and relaxes background scheduler ticks. |
-
-### Dynamic FAS Modulation
-
-When inside an active game session with Frame-Aware Scheduling (FAS) active, `FasController` continuously computes PID adjustments to maintain stable frame rates while preventing thermal throttle:
-
-| FAS Action | Applied Adjustment |
-| :--- | :--- |
-| **BoostGpu** | Escalates GPU devfreq step while keeping CPU at calm target. |
-| **BoostCpu** | Escalates CPU cluster frequencies and thread affinity while maintaining GPU step. |
-| **BoostBalanced** | Escalates both CPU and GPU frequency steps simultaneously. |
-| **Maintain** | Current frequency steps satisfy target frame rate; zero hardware writes. |
-| **Reduce** | Relaxes frequency steps down toward energy-efficient floor. |
-
-## Runtime Plane Boundaries
-
-- **Manager App (`android/app`)**: Modern Jetpack Compose UI, Material 3 Monet theming, DataStore Preferences, `@Immutable` models, draggable sub-pixel overlay HUD, and benchmark session review.
-- **Shared Kotlin (`android/shared`)**: Shared data classes, serialization models, and root shell execution helpers.
-- **Rust Daemon (`src/main.rs`, `src/daemon/`)**: Central event engine, pipeline orchestration (`ingest -> decide -> apply`), Native Binder IPC server, and Unix domain socket handler.
-- **Platform Layer (`src/platform/`)**: Native Binder clients (`IActivityManager`, `INotificationManager`, etc.), CPU cluster control, GPU devfreq, and multi-SoC thermal zone readers.
-- **Core Domain Layer (`src/core/`)**: Frame-aware scheduling (`FasController`, `BottleneckDetector`), profile state machine, TOML configuration engine, and zero-allocation logging.
-- **Control CLI (`src/cli/`, `src/bin/auriyactl.rs`)**: Standalone command-line client interacting with `/dev/socket/auriya.sock`.
+See [data flow](/architecture/data-flow/) for transport and sampling details, [components](/architecture/components/) for source locations, and [profile scheduling](/internals/profile-scheduler/) for policy decisions.

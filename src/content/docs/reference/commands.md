@@ -1,110 +1,61 @@
 ---
-title: "Command Reference (auriyactl)"
+title: "Command reference"
+description: "Daemon control, telemetry, configuration checks, and hardware diagnostics with auriyactl."
 ---
-`auriyactl` is the command-line control and hardware diagnostics client for the Auriya daemon. It provides an ergonomic interface over the Unix domain socket IPC protocol and Native Android Binder IPC diagnostics.
 
-:::info Verified against source
-Traced to Auriya v2.2.0.
-Files:
-- [`src/cli/app/`](https://github.com/pavelc4/auriya/tree/main/src/cli/app/) (Clap command definitions and arguments)
-- [`src/cli/executor.rs`](https://github.com/pavelc4/auriya/blob/main/src/cli/executor.rs) (Command dispatch and execution timing)
-- [`src/cli/commands/`](https://github.com/pavelc4/auriya/tree/main/src/cli/commands/) (Subcommand handlers and implementations)
-- [`src/cli/output/`](https://github.com/pavelc4/auriya/tree/main/src/cli/output/) (Formatted terminal output and dashboard rendering)
-:::
-
-## Synopsis
+## Invocation
 
 ```text
-auriyactl [--socket <path>] <subcommand> [args]
+auriyactl [--socket <path>] <subcommand> [arguments]
 ```
 
-- Running `auriyactl` with **no subcommand prints help and exits** non-zero (`arg_required_else_help = true`).
-- `--socket <path>` / `-s <path>` overrides the daemon socket. Default: `/dev/socket/auriya.sock`.
+`--socket` / `-s` defaults to `/dev/socket/auriya.sock`. Run `auriyactl --help` or a subcommand's `--help` for the installed binary's arguments. Commands that inspect hardware or configuration may operate locally rather than through the selected socket.
 
-## Subcommands
+## Daemon and profiles
 
-### 1. Daemon Lifecycle
+| Command | Purpose |
+| --- | --- |
+| `status` | Daemon status and available telemetry |
+| `ping` | Check the daemon's IPC response |
+| `get-pid` | Inspect the daemon PID |
+| `enable`, `disable` | Update the daemon context's enabled flag |
+| `reload` | Request game-list, balance-governor, and WALT refresh through IPC |
+| `restart` | Stop and relaunch locally through the module service |
+| `set-profile <mode>` | Select `fast`, `performance`, `balance`, or `powersave` at runtime |
+| `set-governor <name>` | Change the current/default balance governor |
+| `set-fps <fps>`, `get-fps` | Set an existing controller's target or inspect FPS |
+| `get-rates` | Query supported display refresh rates |
+| `add-game <package>`, `remove-game <package>`, `list-games` | Manage the game list |
+| `update-game <package>` | Update `--mode`, `--fps`, `--fps-array`, `--refresh-rate`, `--governor`, or `--dnd` |
+| `walt [status\|on\|off\|auto]` | Inspect or control supported WALT tuning |
+| `thermal [status\|preset <name>\|restore]` | Inspect Thermal HAL / vendor sconfig, apply a preset, or restore stock |
 
-| Subcommand | Arguments | IPC Command | Output / Action |
-| :--- | :--- | :--- | :--- |
-| `status` | — | `STATUS` | Formatted status block (enabled, profile, games, FPS, core metrics). |
-| `enable` | — | `ENABLE` | `OK ENABLED`. |
-| `disable` | — | `DISABLE` | `OK DISABLED`. |
-| `reload` | — | `RELOAD` | `Configuration reloaded: OK RELOADED <n>`. |
-| `restart` | — | *(local)* | Gracefully restarts the daemon via `service.sh`. |
-| `ping` | — | `PING` | `Daemon is alive (PONG)`. |
-| `get-pid` | — | `GET_PID` | Displays the daemon process PID and active game PID. |
+Runtime profile requests do not rewrite global settings. See [settings reload](/reference/settings/#reload-behavior) and [game-list fields](/reference/gamelist/).
 
-### 2. Tuning & Profiles
+## Diagnostics and telemetry
 
-| Subcommand | Arguments | IPC Command | Description |
-| :--- | :--- | :--- | :--- |
-| `set-profile` | `<fast\|performance\|balance\|powersave>` | `SET_PROFILE <MODE>` | Sets the active global performance profile. |
-| `set-fps` | `<fps>` | `SET_FPS <fps>` | Dynamically adjusts the target frame rate. |
-| `get-fps` | — | `GET_FPS` | Prints current measured FPS and target rate. |
-| `add-game` | `<package>` | `ADD_GAME <pkg>` | Adds package to `gamelist.toml`. |
-| `remove-game` | `<package>` | `REMOVE_GAME <pkg>` | Removes package from `gamelist.toml`. |
-| `list-games` | — | `GET_GAMELIST` | Lists all configured games in `gamelist.toml`. |
+| Command | Options or purpose |
+| --- | --- |
+| `doctor` | Health checks for daemon, Binder, HALs, eBPF, configuration, and crash markers |
+| `doctor --hw-dump` | Detailed hardware, sysfs, WALT, and kernel bring-up report |
+| `fg` | Foreground task, game eligibility, GameManager mode, refresh rate, and available GPU memory |
+| `config [show\|validate\|path]` | Read installed configuration, validate input, or show paths |
+| `info` | Hardware/SoC and eBPF capabilities |
+| `stats` | One snapshot; `--json` returns raw JSON, `--stream` keeps streaming, `--interval-ms` sets the stream interval |
+| `monitor` | Live display; `--oneline` / `-1` gives lines, `--interval-ms` / `-i` sets interval |
+| `log` | Recent daemon log; `--follow` / `-f`, `--lines` / `-n`, `--clear`, `--crash`, or `--dropbox` |
+| `list-packages` | Installed package listing |
+| `set-log <level>` | Live tracing level: `trace`, `debug`, `info`, `warn`, or `error` |
+| `inject <package>`, `clear-inject` | Set or clear a test foreground override |
 
-### 3. Diagnostics & Telemetry
+## Binder commands
 
-| Subcommand | Options | Description |
-| :--- | :--- | :--- |
-| `info` | — | Inspects device SoC, CPU topology, GPU KGSL nodes, and eBPF capabilities. |
-| `stats` | `--json`, `--stream`, `--interval-ms <ms>` | Displays formatted telemetry snapshot or raw JSON `ApiResponse<StatsSnapshot>` envelope. |
-| `monitor` | `-1` / `--oneline`, `-i` / `--interval-ms <ms>` | Live real-time terminal dashboard or compact 1-line stream (FPS, CPU, GPU, temp, battery). |
-| `log` | `-f` / `--follow`, `-n` / `--lines <n>`, `--clear` | Displays, follows, or truncates `/data/adb/auriya/daemon.log`. |
-| `get-rates` | — | Queries supported display refresh rates from Android display modes. |
-| `list-packages` | — | Lists installed Android packages via package manager. |
+`auriyactl binder` exposes `probe`, `display`, `thermal`, `memtrack [pid]`, `game`, `dnd`, `rate`, `wifi`, `touch`, `statusbar`, `power`, `vibrator`, `window`, `power-save`, `toast`, and `broadcast`. Their availability depends on Android services and vendor implementations. There is no `binder test` subcommand in the current parser.
 
-### 4. Developer & Debug
+Use each command's `--help` before a state-changing request. For example, `binder game` takes an action, a package, and an optional value; `binder broadcast` takes an action and repeatable `--extra key=value` arguments.
 
-| Subcommand | Arguments | Description |
-| :--- | :--- | :--- |
-| `set-log` | `<trace\|debug\|info\|warn\|error>` | Sets daemon live `tracing` log filter without restarting. |
-| `inject` | `<package>` | Manually overrides detected foreground package for testing. |
-| `clear-inject` | — | Clears manual foreground override. |
-| `binder <subcommand>` | See below | Direct Android Native Binder IPC diagnostics and actuators. |
+## Restart behavior
 
-#### `auriyactl binder` Subcommands
+`auriyactl restart` runs locally. It sends TERM, waits two seconds, sends KILL, removes the legacy `system_status` file, renames `daemon.log` to `daemon.log.old`, then starts `service.sh` with output appended to `restart.log`. The IPC `RESTART` handler has a separate implementation. See [IPC lifecycle](/internals/ipc-protocol/#configuration-lifecycle).
 
-- `probe`: Tests connection to Android `servicemanager` and probes core system services.
-- `test`: Executes end-to-end automated Binder RPC self-tests.
-- `dnd <all|priority>`: Toggles Do Not Disturb via `INotificationManager`.
-- `rate <hz>`: Sets display refresh rate override via `IDisplayManager` (`0` to restore).
-- `wifi [on|off|status]`: Controls low-latency Wi-Fi lock (`WIFI_MODE_FULL_LOW_LATENCY`).
-- `touch [on|off|status]`: Controls high touch polling rate sampling boost.
-- `statusbar [lock|unlock|status]`: Locks or unlocks notification panel and alerts.
-- `power <action> [name] [value]`: Interacts with vendor Hardware PowerHAL modes.
-- `toast <message> [--long]`: Displays native Android Toast message on screen.
-- `window <action> [param]`: Manages display orientation lock and window animation scales.
-
-## Restart Behavior
-
-`auriyactl restart` does **not** send an IPC command. It executes locally in the CLI (`src/cli/commands/restart.rs`):
-
-1. Sets module status to `sleep`, then dispatches `killall -q -TERM auriya`, waits 2 seconds, and escalates to `killall -q -KILL auriya`.
-2. Truncates `/data/adb/auriya/daemon.log`.
-3. Relaunches `sh /data/adb/modules/auriya/service.sh >> /data/adb/auriya/restart.log 2>&1 &`.
-
-## Examples
-
-```console
-$ auriyactl ping
-Daemon is alive (PONG)
-
-$ auriyactl set-profile performance
-Profile set: OK SET_PROFILE Performance
-
-$ auriyactl stats
-Auriya Live Telemetry (Ctrl+C to quit):
-  FPS:            59.8 FPS (1% low: 56.4, 0.1% low: 52.1, peak: 60, σ: 1.24ms)
-  CPU Load:       42%
-  GPU Load:       68% (540 MHz)
-  Temperature:    CPU: 42°C, Bat: 37°C
-  Battery:        78% (-612 mA)
-  Active App:     com.miHoYo.GenshinImpact (performance)
-
-$ auriyactl monitor
-# Opens interactive full-terminal live telemetry dashboard
-```
+Sources: `src/cli/app/commands.rs`, `src/cli/app/mod.rs`, `src/cli/commands/`, and `src/daemon/ipc/commands.rs`.

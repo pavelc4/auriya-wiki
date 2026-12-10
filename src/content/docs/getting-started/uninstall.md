@@ -1,49 +1,18 @@
 ---
 title: "Uninstall"
+description: "Remove the module and preserve any configuration or diagnostics you need."
 ---
-Uninstall Auriya through your root manager's module list (Magisk / KernelSU /
-APatch) — flag the module for removal and reboot. The module's `uninstall.sh`
-does the cleanup.
 
-:::info Verified against source
-Traced to
-[`module/uninstall.sh`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/module/uninstall.sh)
-at commit `10fe7c6`.
-:::
+## Before removal
 
-## What `uninstall.sh` does, in order
+Export recordings you want to keep and back up configuration if needed. Removal deletes `/data/adb/.config/auriya/`, `/data/adb/auriya/`, and the manager app. Exported files outside those locations should be checked separately.
 
-1. **Stops the daemon** — `SIGTERM` `auriya`, wait up to 5 s, then `SIGKILL`.
-2. **Force-stops and uninstalls the manager app** — `am force-stop` then
-   `pm uninstall` for `dev.auriya.app` and `dev.auriya.app.debug`. Each uninstall is retried up to 3 times with a 15 s
-   timeout, because `pm uninstall` can hang.
-3. **Deletes runtime data**:
-   - `/dev/socket/auriya.sock`
-   - `/data/adb/.config/auriya` — **all config**, including your `settings.toml`
-     and `gamelist.toml`
-   - `/data/adb/auriya` — all logs
-   - the KernelSU/APatch symlinks (`/data/adb/ksu/bin/*`, `/data/adb/ap/bin/*`)
-4. **Countdown** — a short "Do not reboot" countdown so Android can finish the
-   package removals, then "Safe to reboot".
+## Remove through the root manager
 
-The module directory itself (`/data/adb/modules/auriya`) is removed by the root
-manager after reboot.
+Mark Auriya for removal in Magisk, KernelSU, or APatch and follow that manager's reboot instructions. `service.sh` checks removal markers after Android boot and can invoke `uninstall.sh`.
 
-:::warning Your config is deleted
-Step 4 removes `/data/adb/.config/auriya` entirely. If you want to keep your
-`settings.toml` / `gamelist.toml`, back them up **before** uninstalling. A fresh
-install re-seeds the shipped defaults (see
-[Installation](/getting-started/installation/#what-the-installer-actually-does)).
-:::
+The uninstall script stops the daemon with TERM, waits up to five seconds, then uses KILL if needed. It force-stops and attempts to uninstall release/debug manager packages, removes the socket and configuration/log directories, deletes Auriya's KernelSU/APatch binary symlinks, and clears matching temporary files.
 
-## Do not reboot early
+The script tries PackageManager uninstall forms in sequence. It does not implement a timed three-retry loop. Wait for `Auriya uninstall complete. Safe to reboot.` if the cleanup output is visible before rebooting again.
 
-`pm uninstall` runs asynchronously and is retried. Rebooting during the countdown
-can leave a package half-removed. Wait for **"Auriya uninstall complete. Safe to
-reboot."** before rebooting.
-
-## Uninstall triggered at boot
-
-`uninstall.sh` is also invoked automatically by `service.sh` if it finds a
-`remove` flag file for the module at boot (`module/service.sh`, `_cleanup_all`) —
-this is how a root-manager "remove on next boot" request is honored.
+See `module/uninstall.sh` and [module lifecycle](/architecture/module-lifecycle/) for the source behavior.

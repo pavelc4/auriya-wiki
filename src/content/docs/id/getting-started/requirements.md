@@ -1,22 +1,23 @@
 ---
-title: "Persyaratan Sistem"
+title: "Persyaratan sistem"
+description: "Persyaratan Android, arsitektur, root, dan probe frame opsional."
 ---
-Sebelum menginstal Auriya, pastikan perangkat Anda memenuhi persyaratan berikut:
 
-## Persyaratan Perangkat Keras & Perangkat Lunak
+## Persyaratan perangkat
 
-1. **Arsitektur CPU**: `arm64` (aarch64). Auriya hanya dikompilasi untuk Android 64-bit.
-2. **Versi Android**: Android 11 ke atas (`minSdk = 30`).
-3. **Akses Root**:
-   - Magisk v24+
-   - KernelSU v0.6+
-   - APatch v10.7+
-4. **Kernel Linux**:
-   - Kernel 4.19+ untuk fungsionalitas dasar dan telemetri FPS berbasis sysfs.
-   - Kernel 5.8+ (direkomendasikan 5.10+) dengan dukungan uprobe dan BPF ring-buffer untuk Frame-Aware Scheduling (FAS) berbasis eBPF Kala.
+| Kebutuhan | Konfigurasi yang didukung |
+| --- | --- |
+| Android | Android 13 atau lebih baru, minimal API 33 |
+| Arsitektur | `arm64-v8a` / `aarch64` |
+| Root manager | Magisk, KernelSU, atau APatch |
+| Izin | Root untuk kontrol daemon dan file terbatas; izin overlay untuk HUD opsional |
 
-## Kompatibilitas SoC / Chipset
+`module/customize.sh` mewajibkan arm64 dan API 33. `minSdk` aplikasi bernilai 33 di `android/app/build.gradle.kts`, dan `module.yaml` juga menyatakan API 33. Nilai platform NDK yang lebih rendah pada build Rust CI adalah pengaturan kompilasi; nilai tersebut tidak menurunkan persyaratan Android modul terpasang.
 
-- **Snapdragon (Qualcomm)**: Didukung penuh (hook KGSL, memlat, dan cpufreq).
-- **MediaTek**: Didukung penuh (hook PPM, FPSGO, dan perfmgr).
-- **Chipset Lain (Exynos, Tensor, Unisoc)**: Fungsionalitas dasar governor CPU, memori, dan scheduler didukung; fitur khusus vendor dinonaktifkan secara otomatis.
+## Dukungan probe frame
+
+FAS memerlukan aliran frame eBPF Kala yang berfungsi. Dukungan BPF dan uprobe kernel, izin akses, serta library Android perangkat menentukan keberhasilan pemasangan probe. Gunakan `auriyactl doctor` dan `auriyactl info` untuk memeriksa perangkat, karena versi kernel saja belum cukup.
+
+Jika inisialisasi eBPF gagal, daemon tetap berjalan tanpa controller FAS. Pemantauan FPS dapat memakai listener SurfaceFlinger atau sumber sysfs yang didukung. Tuning khusus perangkat juga bergantung pada node dan layanan Binder yang disediakan ROM.
+
+Lihat [deteksi FPS](/id/internals/fps-detection/), [Kala](/id/internals/kala-research/), dan [instalasi](/id/getting-started/installation/).

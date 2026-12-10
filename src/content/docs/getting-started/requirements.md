@@ -1,43 +1,23 @@
 ---
 title: "Requirements"
+description: "Android, architecture, root, and optional frame-probe requirements."
 ---
-What a device needs before installing Auriya. Where a requirement comes from
-source, it is cited.
 
-## Hardware and OS
+## Device requirements
 
-| Requirement | Detail | Source |
-| --- | --- | --- |
-| Root manager | Magisk, KernelSU, or APatch | `module/customize.sh` detects `KSU`/APatch and links binaries accordingly |
-| CPU architecture | **`arm64-v8a` (aarch64) only** | `customize.sh` aborts on any other `$ARCH`; the module ships only aarch64 binaries |
-| Android version | **11 or newer** (`minSdk = 30`) | `android/app/build.gradle.kts:55` |
-| Root permission | The manager and daemon require root to read/write `/proc` and `/sys` and to bind the daemon socket | see [System tweaks](/internals/system-tweaks/), [IPC protocol](/internals/ipc-protocol/) |
+| Requirement | Supported configuration |
+| --- | --- |
+| Android | Android 13 or newer, API 33 minimum |
+| Architecture | `arm64-v8a` / `aarch64` |
+| Root manager | Magisk, KernelSU, or APatch |
+| Permissions | Root for daemon control and privileged files; overlay permission for the optional HUD |
 
-## Kernel features (for Frame-Aware Scheduling)
+`module/customize.sh` enforces arm64 and API 33. The app's `minSdk` is 33 in `android/app/build.gradle.kts`, and `module.yaml` also declares API 33. The lower NDK platform value in the Rust CI build is a compilation setting; it does not lower the installed module's Android requirement.
 
-The base daemon runs on any supported device, but **FAS is optional and
-capability-gated**:
+## Frame-probe support
 
-- FAS uses an eBPF uprobe (Kala) that needs a kernel with **uprobe + ring-buffer
-  support (5.8+, tested on 5.10)**, root or `CAP_SYS_ADMIN` + `CAP_BPF`, and a
-  real Android image containing `/system/lib64/libgui.so`
-  ([Kala → Auriya integration](/internals/kala-research/#auriya-integration)).
-- If any of that is missing, the daemon **continues with sysfs-only FPS and FAS
-  disabled** — it does not fail to start
-  ([FPS detection](/internals/fps-detection/)).
+FAS requires a working Kala eBPF frame stream. Kernel BPF and uprobe support, access permissions, and the device's Android libraries determine whether attachment works. Use `auriyactl doctor` and `auriyactl info` to inspect the device rather than relying on the kernel version alone.
 
-So: an older-kernel device still runs Auriya's static profiles and tweaks; only
-the adaptive frame-aware layer is unavailable.
+When eBPF initialization fails, the daemon continues without a FAS controller. FPS monitoring can use the SurfaceFlinger listener or a supported sysfs source. Hardware-specific tuning also depends on which nodes and Binder services the ROM exposes.
 
-## Trust boundary
-
-Auriya runs as root and writes kernel nodes, binds a Unix socket, mounts over
-vendor nodes ([vendor lock](/internals/system-tweaks/#vendor-lock--stopping-vendor-services-from-fighting-back)),
-and installs packages. Review the module source and your
-[`settings.toml`](/reference/settings/) / [`gamelist.toml`](/reference/gamelist/)
-before installing. Device-specific `/proc` and `/sys` writes are best-effort and
-skipped when a node is absent, but they are still privileged operations.
-
-## Next
-
-[Installation](/getting-started/installation/).
+See [FPS detection](/internals/fps-detection/), [Kala](/internals/kala-research/), and [installation](/getting-started/installation/).

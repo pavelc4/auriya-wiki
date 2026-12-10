@@ -1,120 +1,35 @@
 ---
-title: "Performance Tuning"
+title: "Performance tuning"
+description: "Choose game targets and compare changes using the available telemetry."
 ---
-How to pick Auriya's settings and what values to use — the "which knob, which
-value, and why" guide. For the exhaustive per-key spec (types, defaults, what
-the daemon consumes) see the [settings reference](/reference/settings/) and
-[gamelist reference](/reference/gamelist/); this page is the practical layer on
-top.
 
-:::tip Use the manager app — you do not need to edit files
-**Every setting on this page is configurable from the Auriya manager app.** You
-do **not** need to open a terminal or hand-edit `settings.toml` / `gamelist.toml`.
-The app writes both files for you and the daemon picks the changes up. Manual
-file editing exists (see [Configuration](/getting-started/configuration/)) but is a fallback for
-power users, not the intended workflow.
-:::
+## Start with a supported target
 
-## The two levels of configuration
+Choose a game FPS cap the device can sustain, then select a compatible display refresh rate. A refresh-rate request does not unlock a game cap. Check `auriyactl get-rates`, the game's settings, and the actual telemetry before raising the target.
 
-| Level | Sets | Edit in the app under |
+Game `mode` selects a baseline profile. Its governor and game switches determine the requested system behavior. FAS adds frame-driven decisions when Kala is available; an FPS value from another source does not establish that FAS is active.
+
+## FAS tuning values
+
+| Mode | Shipped margin, FPS | Shipped threshold, °C |
 | --- | --- | --- |
-| **Global** (`settings.toml`) | daemon defaults, FAS behavior, thermal ceilings | Settings / Config screen |
-| **Per-game** (`gamelist.toml`) | a game's governor, target FPS, refresh rate, mode, ceiling | the game's entry on the Games screen |
+| `powersave` | 5.0 | 80.0 |
+| `balance` | 2.0 | 90.0 |
+| `performance` | 1.0 | 95.0 |
+| `fast` | 0.0 | 95.0 |
 
-Per-game overrides win while that game is foreground; global values apply
-everywhere else.
+The controller subtracts margin from its target. Current session processing selects tuning for the active profile with `FasTuning::for_mode`; `fas.default_mode` supplies initial tuning. These thresholds are controller inputs, not recommended safe battery or skin temperatures. Sensor choice, ROM limits, and physical cooling still matter.
 
-## FAS: what it is and how to set it
+The shipped dynamic-governor values are `cv_threshold = 0.22` and `debounce_frames = 3`. Change them when investigating classification behavior, then compare the same workload. They do not promise a particular FPS or power saving.
 
-Frame-Aware Scheduling (FAS) watches real frame timing and nudges CPU/GPU up or
-down to hold your target FPS with the least power. It only runs for **whitelisted
-games** and only when Kala eBPF is available (see
-[FPS detection](/internals/fps-detection/) and
-[Kala](/internals/kala-research/)).
+## Per-game options
 
-### Enabling FAS
+Use `target_fps`, `refresh_rate`, `mode`, and `cpu_governor` for the baseline. Enable DnD, Wi-Fi lock, status-bar lock, touch boost, Power HAL, rotation freeze, and vibration suppression only as needed. `thermal_preset` is a supported vendor `sconfig` override. Ceilings are global settings; there is no per-game `ceiling` key.
 
-`[fas] enabled = true` (default). If the device kernel can't load Kala eBPF,
-the daemon automatically falls back to sysfs-only FPS and disables FAS — nothing
-to configure.
+An absent FPS target uses display-rate candidates in the FAS pipeline. Rust also supports an array, but the current manager TOML parser only preserves a single integer. See [game profiles](/reference/gamelist/) before using arrays.
 
-### FAS modes (the `margin` knob)
+## Apply and compare
 
-FAS behavior is chosen by **modes**. Each mode is a `margin` (FPS headroom) plus a
-`thermal_threshold`. `fas.default_mode` selects which mode is active. **Smaller
-margin = more aggressive** (pushes clocks harder to stay glued to the target);
-**larger margin = calmer** (tolerates dropping a little below target to save
-power/heat).
+The settings watcher can retune an existing FAS controller. Restart to recreate the eBPF stream after changing its polling interval, or to construct a controller that was disabled at startup. See [reload limits](/reference/settings/#reload-behavior).
 
-| Mode | `margin` | `thermal_threshold` | Feel |
-| --- | --- | --- | --- |
-| `powersave` | 5.0 | 80 °C | Coolest/most battery; lets FPS sag furthest below target |
-| `balance` | 2.0 | 90 °C | **Default** — good FPS, sensible heat |
-| `performance` | 1.0 | 95 °C | Chases the target tightly |
-| `fast` | 0.0 | 95 °C | Zero headroom — hugs the frame deadline hardest |
-
-These are the shipped values and match the upstream
-[fas-rs](https://github.com/shadow3aaa/fas-rs) presets Auriya's controller is
-adapted from. `fast` is a **FAS margin preset**, not a separate CPU profile —
-don't confuse it with the three profile modes below.
-
-### Recommended settings by goal
-
-| Your goal | `fas.default_mode` | Notes |
-| --- | --- | --- |
-| Balanced daily driver | `balance` | Leave everything default. |
-| Max smoothness (comp games) | `performance` | Tighter frame pacing; more heat/battery. |
-| Absolute lowest latency | `fast` | Only if your device stays cool enough (95 °C ceiling). |
-| Long sessions / hot device / battery | `powersave` | Accepts minor FPS dips to run cool. |
-
-`[dynamic_governor]` (defaults `cv_threshold = 0.15`, `debounce_frames = 3`) tunes
-how FAS decides CPU-bound vs GPU-bound. **Leave these at defaults** unless you are
-diagnosing a specific bottleneck-misclassification — they are advanced knobs, not
-everyday settings.
-
-:::note FAS tuning applies at restart
-Changes to `[fas]`, `[dynamic_governor]`, and `[modes.*]` are read when the daemon
-starts. After changing them, restart the daemon (the app does this for you; from a
-shell it's `auriyactl restart`). `cpu.default_governor` and `daemon.default_mode`
-apply live. See [settings → reload behavior](/reference/settings/#reload-behavior).
-:::
-
-## Per-game tuning
-
-On the Games screen, each whitelisted game can override:
-
-| Field | What it does | Typical value |
-| --- | --- | --- |
-| `target_fps` | FAS target; single (`120`) or steps (`[60,90,120]`) | your game's cap, e.g. `120` |
-| `cpu_governor` | governor while this game runs | `performance` or `walt` |
-| `mode` | static profile: `powersave` / `balance` / `performance` / `fast` | `performance` or `fast` for demanding games |
-| `refresh_rate` | requested display Hz | match `target_fps` |
-| `ceiling` | frequency-ceiling level | leave default unless throttling |
-| `enable_dnd` | Do-Not-Disturb while playing | `true` for focus |
-
-**Recommended per-game starting point for a demanding game:** `mode =
-performance` (or `fast`), `target_fps` = the game's real cap, `refresh_rate` = same,
-`cpu_governor = performance`. Tune down toward `balance` if the device runs hot.
-
-`target_fps` as an **array** (`[60, 90, 120]`) lets FAS match whichever rate the
-game actually renders at — useful for games with in-menu vs in-match rate changes.
-
-## Profile modes and FAS tuning
-
-- **Profile modes** — `powersave` / `balance` / `performance` / `fast` (4). These set CPU
-  governor, GPU mode, and tweaks. Chosen per-game via `mode`, or globally via
-  `daemon.default_mode`. What each writes:
-  [overview → static profiles](/architecture/overview/#what-each-static-profile-changes).
-- **FAS tuning presets** — `powersave` / `balance` / `performance` / `fast` (4). These are
-  `margin` + `thermal_threshold` presets for the FAS controller, chosen via
-  `fas.default_mode` or per-profile tuning.
-
-Profile modes decide the baseline CPU governor and kernel behavior; FAS presets decide
-how aggressively FAS chases the frame target on top of it.
-
-## See also
-
-- [settings.toml reference](/reference/settings/) — every global key.
-- [gamelist.toml reference](/reference/gamelist/) — every per-game field.
-- [Profile scheduler](/internals/profile-scheduler/) — how a profile is chosen each tick.
+Change one setting at a time and replay the same game scene. Record FPS lows, frame-time deviation, temperature, and battery data when those sources are available. A fallback snapshot with one FPS sample cannot establish frame-time percentiles, and a short recording cannot establish long-session thermal behavior.

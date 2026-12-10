@@ -1,63 +1,41 @@
 ---
-title: "Filesystem Reference"
+title: "Filesystem reference"
+description: "Installed configuration, IPC, module payload, and diagnostic paths."
 ---
-Every path Auriya reads, writes, or installs on an Android device, categorized by role and lifecycle stage.
 
-:::info Verified against source
-Path constants defined in `src/platform/common/mod.rs` and `src/core/config/mod.rs`. Runtime scripts: `module/customize.sh`, `module/service.sh`, `module/uninstall.sh`.
-:::
-
-## Runtime Paths (Installed & Running Device)
-
-### Configuration Directory — `/data/adb/.config/auriya/`
-
-| Path | Written by | Read by | Purpose |
-| :--- | :--- | :--- | :--- |
-| `settings.toml` | Manager App / User | Daemon | Global daemon configuration, default governors, tuning parameters, and feature toggles. Preserved across module updates. |
-| `gamelist.toml` | Manager App / User / Daemon IPC | Daemon | Per-game whitelists, target profiles, frequency ceilings, and refresh rate preferences. Preserved across module updates. |
-
-### Daemon Unix Domain Socket
+## Configuration and runtime state
 
 | Path | Purpose |
-| :--- | :--- |
-| `/dev/socket/auriya.sock` | Local Unix domain socket used for all client-daemon IPC (`GET_STATS`, `SET_PROFILE`, `INJECT_APP`). Created with permissions `0666` by the daemon upon startup; unlinked cleanly on termination. |
+| --- | --- |
+| `/data/adb/.config/auriya/settings.toml` | Global settings |
+| `/data/adb/.config/auriya/gamelist.toml` | Game profiles |
+| `/data/adb/.config/auriya/blacklist.toml` | Custom probe exclusions |
+| `/dev/socket/auriya.sock` | Daemon IPC socket; created with an attempted `0666` mode |
 
-### Log Directory — `/data/adb/auriya/`
+Configuration templates come from `toml/` and are staged under `config/` in the module ZIP. Installation preserves existing files. The socket transports text commands including `INJECT`, `GET_STATS`, and `SET_PROFILE`.
 
-| Path | Written by | Purpose |
-| :--- | :--- | :--- |
-| `daemon.log` | DmesgLogger | Structured kernel-style logs with boottime precision stamps (`[ 1234.567890] [info] ...`). Automatically rotated when exceeding 2 MB. |
-| `daemon.log.old` | DmesgLogger | Previous rotated log archive. |
-| `restart.log` | `service.sh` | Captured outputs during background daemon restarts. |
+## Logs and diagnostics
 
-### Module Directory — `/data/adb/modules/auriya/`
+All paths below are under `/data/adb/auriya/`:
 
-Root module directory mounted into the Android overlay filesystem by KernelSU, Magisk, or APatch:
+| Name | Purpose |
+| --- | --- |
+| `daemon.log` | Main daemon log |
+| `daemon.log.old` | Log renamed by the CLI restart path |
+| `restart.log` | Service-launch output from CLI restart |
+| `crash.log` | Panic crash report |
+| `boot_error.log` | Startup failure report |
+| `auriya.lock` | Single-instance lock |
+| `alive.marker` | Runtime/previous-exit marker |
+| `signal.marker` | Native signal evidence |
+| `dropbox/` | Local forensic reports |
 
-| Path | Permissions | Purpose |
-| :--- | :--- | :--- |
-| `module.prop` | `0644` | Module metadata (`id=auriya`, `name`, `version`, `versionCode`, `author`, `description`). |
-| `icon.png` | `0644` | 192x192 PNG icon rendered in root manager interfaces. |
-| `service.sh` | `0755` | Late-start background service script executed at boot (`sys.boot_completed`). |
-| `action.sh` | `0755` | Action button trigger script executed when tapped in the root manager UI. |
-| `uninstall.sh` | `0755` | Cleanup script triggered when the module is removed. |
-| `system/bin/auriya` | `0755` | The compiled aarch64 Rust daemon binary. |
-| `system/bin/auriyactl` | `0755` | The compiled aarch64 Rust CLI control client. |
+See [debugging](/development/debugging/) before restarting, clearing logs, or uninstalling when you need to preserve failure evidence.
 
-### Symlinks for Shell Integration
+## Installed module
 
-| Source Path | Symlink Destination | Purpose |
-| :--- | :--- | :--- |
-| `/data/adb/modules/auriya/system/bin/auriya` | `/data/adb/ksu/bin/auriya`<br/>`/data/adb/ap/bin/auriya` | Allows invoking `auriya` directly from any root shell without specifying full paths. |
-| `/data/adb/modules/auriya/system/bin/auriyactl` | `/data/adb/ksu/bin/auriyactl`<br/>`/data/adb/ap/bin/auriyactl` | Allows invoking `auriyactl` directly from any terminal. |
+`/data/adb/modules/auriya/` contains metadata, service/action/uninstall scripts, SELinux policy, and `system/bin/auriya` plus the CLI when packaged. The installer applies directory/file permissions and marks runnable scripts/binaries `0755`.
 
-## Staging Paths (Inside Flashable ZIP Only)
+When KernelSU/APatch binary directories exist, installation and startup create Auriya symlinks under `/data/adb/ksu/bin/` and `/data/adb/ap/bin/`. Staging payload in `libs/` is removed after deployment; it is not a persistent second copy of the binaries or APK.
 
-These paths exist temporarily inside the flashable ZIP archive and are purged immediately by `customize.sh` after deployment:
-
-| ZIP Path | Destination during Flash | Purpose |
-| :--- | :--- | :--- |
-| `libs/aarch64/auriya` | `/data/adb/modules/auriya/system/bin/auriya` | Staged daemon binary; deleted after copying. |
-| `libs/aarch64/auriyactl` | `/data/adb/modules/auriya/system/bin/auriyactl` | Staged CLI binary; deleted after copying. |
-| `libs/aarch64/checksums.sha256` | Verified in memory | SHA256 checksums used to verify binary integrity. |
-| `libs/app/auriya-app.apk` | Installed via `pm install -r -g` | User-facing manager app; deleted from module directory after installation. |
+Sources: `src/common/constants.rs`, `src/core/config/path.rs`, `src/cli/commands/restart.rs`, and `module/` scripts.

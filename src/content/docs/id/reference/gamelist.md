@@ -1,97 +1,59 @@
 ---
 title: "Referensi gamelist.toml"
+description: "Field per game, nilai bawaan, target FPS, dan mutasi IPC yang didukung."
 ---
-`gamelist.toml` adalah file konfigurasi **per-aplikasi** milik Auriya: daftar putih (whitelist) paket Android yang menerima profil performa terkelola, beserta override khusus saat aplikasi tersebut aktif di latar depan (foreground). Pengaturan global sistem dikelola di [`settings.toml`](/id/reference/settings/).
 
-:::info Diverifikasi langsung terhadap kode sumber
-Dilacak ke commit Auriya [`10fe7c6`](https://github.com/pavelc4/auriya/tree/10fe7c6b56474a00513fec34ebac1376b30e95e6). Skema: [`src/core/config/gamelist.rs`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/src/core/config/gamelist.rs). Konsumsi runtime: [`src/daemon/pipeline/`](https://github.com/pavelc4/auriya/tree/main/src/daemon/pipeline).
-:::
+`/data/adb/.config/auriya/gamelist.toml` mencatat paket yang menerima kebijakan sesi game. Template ada di `toml/gamelist.toml`. Setiap tabel `[[game]]` mewakili satu nama paket yang dicocokkan secara persis.
 
-## Lokasi dan Kepemilikan
+## Field
 
-| Properti | Nilai | Sumber Kode |
+| Kunci | Tipe | Nilai saat kosong atau kewajiban |
 | --- | --- | --- |
-| Jalur Terinstal | `/data/adb/.config/auriya/gamelist.toml` | `src/core/config/path.rs` (`gamelist_path()`) |
-| Parameter Daemon | `auriya --gamelist <path>` | `module/service.sh` |
-| Format Data | Array tabel TOML (`[[game]]`) | `GameList` = `Vec<GameProfile>`, `gamelist.rs` |
-| Ditulis Oleh | Aplikasi manajer **dan** daemon saat mutasi IPC | `TomlParser.kt`; `gamelist.rs` |
-| Dibaca Oleh | Daemon, dicache sebagai whitelist dan diperiksa setiap tick | `src/daemon/engine/`, `src/daemon/pipeline/` |
+| `package` | String | Wajib; nama paket persis |
+| `cpu_governor` | String | Wajib; string kosong memakai governor balance global |
+| `enable_dnd` | Boolean | Wajib; DnD game juga memerlukan `dnd.default_enable` global |
+| `target_fps` | Bilangan atau array bilangan | Opsional; target sesi diambil dari refresh rate layar yang didukung jika kosong |
+| `refresh_rate` | Bilangan, Hz | Override layar opsional |
+| `mode` | String | Opsional; default Performance, termasuk jika nilainya tidak dikenal |
+| `thermal_preset` | String | Preset `sconfig` vendor opsional; memerlukan kontrol termal global dan dukungan perangkat |
+| `wifi_lock` | Boolean | `true` |
+| `statusbar_lock` | Boolean | `true` |
+| `touch_boost` | Boolean | `true` |
+| `power_hal` | Boolean | `true` |
+| `silence_vibrator` | Boolean | `false` |
+| `freeze_rotation` | Boolean | `false` |
 
-Berbeda dengan `settings.toml`, file ini **dapat dimutasi saat runtime oleh daemon**. Saat klien mengirim perintah `ADD_GAME`, `REMOVE_GAME`, atau `UPDATE_GAME` via IPC, daemon memperbarui memori dan menulis ulang seluruh isi file secara atomik.
+Skema tidak memiliki kunci `ceiling` per game. Atur batas frekuensi global di [settings](/id/reference/settings/). Mode game menerima `powersave`, `balance`, `performance`, dan `fast`; jalur penerapan juga menerima alias angka serta `fas` untuk Fast.
 
-## Contoh File Bawaan (Default)
+Jika `freeze_rotation` bernilai true, Auriya meminta penguncian pada orientasi saat ini. Jika tidak, `window.auto_rotation` global memilih penguncian portrait atau rotasi otomatis. Permintaan dijalankan lewat antrean aktuator dan bergantung pada dukungan ROM.
 
-```toml
-[[game]]
-package = "com.mobile.legends"
-cpu_governor = "performance"
-enable_dnd = true
-target_fps = 120
+## Target FPS
 
-[[game]]
-package = "com.supercell.clashroyale"
-cpu_governor = "schedutil"
-enable_dnd = false
-target_fps = 60
+Rust menerima `target_fps = 60` maupun `target_fps = [60, 90, 120]`. Keduanya contoh format, bukan daftar game bawaan atau kemampuan perangkat yang sudah diukur. Array menyediakan kandidat target. Jendela mengambang yang terdeteksi daemon mengganti target FAS menjadi 30.
 
-[[game]]
-package = "com.tencent.ig"
-cpu_governor = "performance"
-enable_dnd = true
-target_fps = 120
-```
+`GameProfile` Kotlin saat ini memakai bilangan nullable untuk `targetFps`. Parser TOML-nya hanya membaca bilangan tunggal. Nilai array FPS dapat hilang jika aplikasi membaca lalu menulis ulang seluruh daftar. Gunakan target tunggal jika file dikelola lewat aplikasi, atau simpan dan periksa kembali konfigurasi berbasis array setelah aplikasi menyimpan perubahan.
 
-## Perilaku Pemuatan (Loading Behavior)
+## Bagaimana entri ditambahkan dan diubah
 
-- **File hilang bukan error fatal**: Jika `gamelist.toml` tidak ditemukan, daemon mencatat log `Gamelist file not found, using empty list` dan tetap berjalan dengan 0 paket terkelola (`gamelist.rs:108-111`).
-- **File korup adalah error fatal**: Jika file ada tetapi gagal diparsing, startup dibatalkan demi keamanan.
-- Kunci yang tidak dikenal diabaikan secara diam-diam (tanpa `deny_unknown_fields`).
+`auriyactl add-game <package>` mengirim `ADD_GAME`. Entri baru memakai governor `performance`, mode `performance`, DnD dari default startup, empat sakelar aktif di atas, dan dua sakelar nonaktif. FPS, refresh rate, serta preset termal belum diisi. Paket yang sudah ada menghasilkan error saat ditambahkan lagi.
 
-## Referensi Field Lengkap
+`auriyactl update-game <package>` mendukung `--mode`, `--fps`, `--fps-array`, `--refresh-rate`, `--governor`, dan `--dnd`. Parser komunikasi menerima token berikut:
 
-| Kunci | Tipe Data | Wajib | Default Saat Dikosongkan | Keterangan & Makna |
-| --- | --- | :---: | --- | --- |
-| `package` | string | **Ya** | — | Nama paket Android persis, misalnya `com.tencent.ig`. Dicocokkan dengan paket foreground yang dideteksi via ProcessObserver Native Binder (`gamelist.find(pkg)`). Tanpa wildcard. |
-| `cpu_governor` | string | **Ya** | — | CPU governor untuk game ini. Diteruskan langsung ke kernel via `src/daemon/pipeline/apply.rs`. Jika string kosong, fallback ke `balance_governor` global. |
-| `enable_dnd` | bool | **Ya** | — | `true` → mengaktifkan mode Priority Do-Not-Disturb via Native Binder; `false` → notifikasi normal. |
-| `target_fps` | int **atau** int[] | Tidak | `None` (FAS mempertahankan target saat ini) | Target frame rate FAS. Menerima nilai tunggal atau array nilai (adaptif) via `src/daemon/pipeline/fas.rs`. |
-| `refresh_rate` | integer (Hz) | Tidak | `None` (tanpa override tampilan) | Target refresh rate layar (Hz) saat game aktif di foreground via Native Binder. Dipulihkan ke `0` saat keluar. |
-| `mode` | string | Tidak | `None` → **Performance** | Profil game. Case-insensitive: `powersave`, `balance`, `fast`, **nilai lain / kosong → Performance** (`src/daemon/pipeline/decide.rs`). |
-| `ceiling` | string | Tidak | `None` (tanpa batas frekuensi) | Batas atas frekuensi (Low/Balance). Nilai yang tidak valid diabaikan tanpa error (`src/platform/cpu/ceiling.rs`). |
+| Token | Field |
+| --- | --- |
+| `gov=<name>` | `cpu_governor` |
+| `dnd=<true\|false>` | `enable_dnd` |
+| `fps=<number>` | `target_fps` tunggal |
+| `fps_array=<nilai-dipisahkan-koma>` | Array `target_fps`, lebih diutamakan daripada `fps` |
+| `rate=<Hz>` | `refresh_rate` |
+| `mode=<name>` | `mode` |
 
-### Field `target_fps`: Nilai Tunggal atau Array
+Token pembaruan yang tidak dikenal dan nilai yang gagal dibaca sebagai nilai opsional akan diabaikan. Tipe pembaruan Rust memiliki lebih banyak field daripada yang dibuka parser komunikasi ini. Untuk field lainnya, edit TOML lewat manajer atau editor root.
 
-`target_fps` memiliki deserializer kustom (`TargetFpsConfig`, `gamelist.rs:4-60`) yang mendukung dua format:
+## Penyimpanan
 
-```toml
-# Target tetap tunggal
-target_fps = 120
+`GameList::save` menulis daftar ke `gamelist.toml.tmp`, lalu mengganti nama file tersebut menjadi file tujuan. Penyimpanan mengganti komentar dan field yang tidak dikenal. Kegagalan menyimpan setelah mutasi memori dapat membuat isi memori dan disk berbeda sampai reload atau penyimpanan berikutnya.
 
-# Array target adaptif
-target_fps = [60, 90, 120]
-```
+Daftar game yang hilang dimuat sebagai daftar kosong. File salah format menghasilkan error saat startup; reload pengawas yang gagal mempertahankan daftar sebelumnya. Pengawas mencoba membaca paling banyak tiga kali dengan jeda dua detik. Paket duplikat yang ditulis manual tetap dapat dibaca, profil diambil dari kecocokan pertama, dan penghapusan menghapus semua entri yang cocok.
 
-## Bagaimana Entri Ditambahkan dan Diubah
-
-### `ADD_GAME <package>` — Nilai Default Otomatis
-
-Menambahkan paket via IPC menyuntikkan profil default tetap (`src/daemon/ipc/handlers.rs:208-217`):
-- `cpu_governor`: `"performance"`
-- `enable_dnd`: `true`
-- `mode`: `"performance"`
-- `target_fps`, `refresh_rate`, `ceiling`: tidak diatur (`None`)
-
-### `UPDATE_GAME <package> [kunci=nilai ...]` — Pengeditan Parsial
-
-Token yang didukung:
-- `gov=<name>` → `cpu_governor`
-- `dnd=<true|false>` → `enable_dnd`
-- `fps=<n>` → `target_fps = Single(n)`
-- `fps_array=<a,b,c>` → `target_fps = Array([...])`
-- `rate=<hz>` → `refresh_rate`
-- `mode=<name>` → `mode`
-- `ceiling=<level>` → `ceiling`
-
-### Penulisan Atomik (Persistence)
-
-Setiap mutasi memanggil `GameList::save` yang menulis secara atomik: menserialisasi ke `gamelist.toml.tmp` lalu me-`rename` menimpa file target asli (`gamelist.rs:118-130`).
+Sumber: `src/core/config/gamelist.rs`, `src/daemon/context/gamelist.rs`, `src/daemon/ipc/commands.rs`, `src/daemon/pipeline/apply.rs`, dan `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.

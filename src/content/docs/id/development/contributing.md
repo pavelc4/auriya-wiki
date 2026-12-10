@@ -1,38 +1,22 @@
 ---
-title: "Panduan Kontribusi"
+title: "Panduan kontribusi"
+description: "Menyiapkan perubahan terarah dan melaporkan validasi yang benar-benar dijalankan."
 ---
-Terima kasih atas minat Anda berkontribusi pada pengembangan Auriya! Kami menyambut segala bentuk kontribusi — mulai dari perbaikan bug, penambahan fitur baru, perbaikan dokumentasi, hingga penambahan profil game.
 
-## Cara Berkontribusi
-1. **Fork & Branch**: Fork repositori [Auriya](https://github.com/pavelc4/auriya) dan buat branch baru:
-   ```bash
-   git checkout -b feat/fitur-baru
-   ```
-2. **Tulis Perubahan**: Lakukan perubahan kode atau dokumentasi dengan rapi.
-3. **Validasi**: Pastikan kode dapat dikompilasi dan lolos pengujian linter serta unit test.
-4. **Kirim Pull Request**: Buka Pull Request di GitHub dengan penjelasan singkat mengenai perubahan yang dibuat.
+## Menyiapkan perubahan
 
-## Validasi Kode Sebelum Kirim
-Jalankan pengujian lokal sesuai komponen yang Anda ubah:
+Gunakan [repositori Auriya](https://github.com/pavelc4/auriya) untuk perubahan daemon, CLI, dan Android. Simpan perubahan dokumentasi di repositori wiki. Baca jalur kode yang terdampak dan selaraskan halaman Inggris/Indonesia saat perilaku berubah.
 
-```bash
-# Daemon Rust & CLI
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+Tambahkan tes regresi untuk perubahan perilaku lalu jalankan pemeriksaan komponen terkait. [Panduan build](/id/development/building/) menjelaskan target host dan perangkat, tes Android, benchmark, serta validasi dokumentasi. Tes host belum memverifikasi Binder atau penulisan perangkat pada ponsel.
 
-# Aplikasi Manager Android
-cd android && ./gradlew test
-```
+## Menjelaskan hasil
 
-## Melaporkan Masalah & Bug
+Jelaskan masalah konkretnya, perilaku setelah perubahan, dan pemeriksaan yang dijalankan. Sertakan pemeriksaan yang gagal atau belum tersedia. Satu commit sebaiknya memuat satu perubahan logis agar bisa dinilai dan dibatalkan secara mandiri.
 
-Jika Anda menemukan bug, penurunan performa, atau ketidakcocokan perangkat, silakan buka issue baru sesuai [Panduan Pelaporan Masalah](/id/development/debugging/#panduan-pelaporan-masalah-issue-reporting-guide). Mengisi template laporan memastikan seluruh informasi penting seperti kernel, versi Android, root manager, dan log daemon tersedia lengkap.
+Untuk perubahan konfigurasi, perbarui tipe dan pemakai Rust, template di `toml/`, serta model/parser Kotlin di `android/app/src/main/kotlin/dev/auriya/shared/`. Periksa pembacaan sekaligus penulisan ulang nilainya.
 
-## Standar Kode & Format Commit
-- **Rust**: Mengikuti format standar `rustfmt` (indentasi 4 spasi), `snake_case` untuk fungsi/modul, `CamelCase` untuk struct/enum.
-- **Kotlin**: Indentasi 4 spasi, `PascalCase` untuk composable/class, `camelCase` untuk fungsi/variabel.
-- **Pesan Commit**: Gunakan pesan commit yang jelas dan deskriptif (disarankan format Conventional Commits: `feat(daemon): ...`, `fix(app): ...`, `docs: ...`).
+## Melaporkan masalah
 
-## Keamanan & Privasi
-Jangan pernah menyertakan signing key pribadi, token autentikasi, credential, atau path privat perangkat ke dalam commit.
+Ikuti [panduan pelaporan masalah](/id/development/debugging/#panduan-pelaporan-masalah-issue-reporting-guide). Sertakan versi terpasang, perangkat/ROM/kernel, root manager, langkah reproduksi, dan diagnostik terkait. Periksa file ekspor sebelum membagikannya.
+
+Jangan masukkan bahan signing, kredensial, atau data pribadi perangkat ke commit. Ikuti format serta penamaan Rust/Kotlin di kode sekitarnya.

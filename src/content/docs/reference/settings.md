@@ -1,42 +1,11 @@
 ---
-title: "settings.toml Reference"
+title: "settings.toml reference"
+description: "Shipped global settings, their consumers, and reload limits."
 ---
-`settings.toml` is Auriya's **global** configuration: daemon-wide defaults that
-apply regardless of which app is in the foreground. Per-app behavior lives in
-[`gamelist.toml`](/reference/gamelist/) instead.
 
-:::info Verified against source
-Every claim on this page is traced to Auriya commit
-[`10fe7c6`](https://github.com/pavelc4/auriya/tree/10fe7c6b56474a00513fec34ebac1376b30e95e6).
-The Rust type that defines the schema is
-[`src/core/config/settings.rs`](https://github.com/pavelc4/auriya/blob/10fe7c6b56474a00513fec34ebac1376b30e95e6/src/core/config/settings.rs).
-Re-verify this page if that file, `settings.toml`, or
-`android/shared/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt` changes.
-:::
+The daemon loads `/data/adb/.config/auriya/settings.toml`. The repository template is `toml/settings.toml`; `module/customize.sh` installs it only if the destination is absent. The daemon uses this path internally, without a `--settings` flag.
 
-## Location and ownership
-
-| Fact | Value | Source |
-| --- | --- | --- |
-| Installed path | `/data/adb/.config/auriya/settings.toml` | `src/core/config/path.rs:5-9` (`CONFIG_DIR` + `settings_path()`) |
-| Passed to daemon as | `auriya --settings <path>` | `module/service.sh` (daemon launch line) |
-| Format | TOML | parsed by `toml::from_str` in `Settings::load`, `settings.rs:96-103` |
-| Written by | the **manager app** (Kotlin `TomlParser.serializeSettings`), `TomlParser.kt:109-134` | — |
-| Read by | the **Rust daemon** at startup and on file change | `main.rs`, `src/daemon/engine/` |
-
-:::note The app is the config authority
-As of this revision the CLI (`auriyactl`) has **no** command that edits
-`settings.toml`. The file is written by the manager app and re-read by the
-daemon (some keys live, most at startup — see
-[Reload behavior](#reload-behavior)). The Rust and Kotlin schemas must stay in
-sync — see [Schema sync](#schema-sync-rust--app).
-:::
-
-## The shipped default file
-
-This is the exact `settings.toml` bundled in the module ZIP (repository root,
-copied to `/data/adb/.config/auriya/settings.toml` on first install by
-`module/customize.sh` only when no user config exists):
+## Shipped defaults
 
 ```toml
 [daemon]
@@ -57,13 +26,23 @@ auto_rotation = false
 enabled = true
 default_mode = "balance"
 thermal_threshold = 90.0
-poll_interval_ms = 300
+poll_interval_ms = 100
 target_fps = 60
 
 [dynamic_governor]
 enabled = true
-cv_threshold = 0.15
+cv_threshold = 0.22
 debounce_frames = 3
+
+[walt]
+enabled = true
+auto_tune = true
+
+[ceiling]
+default = "balance"
+
+[thermal]
+enabled = true
 
 [modes.powersave]
 margin = 5.0
@@ -82,161 +61,55 @@ margin = 0.0
 thermal_threshold = 95.0
 ```
 
-## How the file is loaded
+## Global controls
 
-`Settings::load` reads the file and calls `toml::from_str` with **no**
-`#[serde(deny_unknown_fields)]` (`settings.rs:6`, `96-103`). Two consequences,
-both verified:
+Values below are the shipped values, not a promise that every missing or malformed field takes the same fallback.
 
-1. **Unknown keys are silently discarded.** A key the `Settings` struct does not
-   declare parses without error and is dropped. You get no warning.
-2. **Sections without a serde default are mandatory.** If a required section is
-   missing, `toml::from_str` returns an error, `main` returns before the daemon
-   starts, and startup fails.
+| Key | Shipped value | Runtime use |
+| --- | --- | --- |
+| `daemon.log_level` | `"info"` | Startup tracing filter; use `auriyactl set-log debug` for a live change |
+| `daemon.check_interval_ms` | `2000` | Normal timer delay, clamped to at least 100 ms; game ticks use 500 ms and suspended ticks 2000 ms |
+| `daemon.default_mode` | `"balance"` | Configured fallback mode; runtime profile selection also uses shared `active_mode` |
+| `cpu.default_governor` | `"schedutil"` | Governor used for balance; use a governor available on the device |
+| `dnd.default_enable` | `true` | Gates game DnD together with per-game `enable_dnd`; also captured as the IPC add-game default at startup |
+| `window.auto_rotation` | `false` | Portrait lock when false; thaw rotation when true, unless a game requests `freeze_rotation` |
+| `walt.enabled` | `true` | Enables supported WALT tuning |
+| `walt.auto_tune` | `true` | Enables automatic WALT tuning |
+| `ceiling.default` | `"balance"` | Default CPU ceiling level |
+| `ceiling.low_freq_little_khz` | Omitted | Optional little-cluster Low ceiling in kHz |
+| `ceiling.low_freq_big_khz` | Omitted | Optional big-cluster Low ceiling in kHz |
+| `thermal.enabled` | `true` | Allows supported per-game `sconfig` presets |
+| `thermal.default` | Omitted | Optional raw `sconfig` restore value; otherwise uses the captured ROM value |
 
-### Which sections are required to start
+## Frame scheduling controls
 
-| Section | Required at startup? | Why | Source |
-| --- | --- | --- | --- |
-| `[daemon]` | Optional | field-level `#[serde(default)]` on every key | `settings.rs:8-9`, `20-30` |
-| `[cpu]` | **Required** | no serde default on the field or struct | `settings.rs:11`, `33-35` |
-| `[dnd]` | **Required** | no serde default | `settings.rs:11`, `38-40` |
-| `[window]` | Optional | `#[serde(default)]` + `impl Default` (`auto_rotation: false`) | `settings.rs` |
-| `[fas]` | **Required** | no serde default | `settings.rs:12`, `43-49` |
-| `[dynamic_governor]` | Optional | `#[serde(default)]` + `impl Default` | `settings.rs:13-14`, `67-75` |
-| `[ceiling]` | Optional | `#[serde(default)]` + `impl Default` | `settings.rs:15-16`, `85-93` |
-| `[modes.*]` | **Required (≥1 table)** | `modes: HashMap` has no serde default | `settings.rs:17` |
+| Key | Shipped value | Runtime use |
+| --- | --- | --- |
+| `fas.enabled` | `true` | Allows FAS when a controller exists |
+| `fas.default_mode` | `"balance"` | Initial `FasTuning::from_settings` selection; in-session tuning uses `FasTuning::for_mode` with the active profile |
+| `fas.thermal_threshold` | `90.0` | Thermal threshold fallback when a tuning mode has no matching table |
+| `fas.poll_interval_ms` | `100` | Kala stream polling parameter; the stream clamps it to 1 through 500 ms |
+| `fas.target_fps` | `60` | Parsed configuration value; the current daemon initializes targets from display rates and chooses session targets in `pipeline/fas.rs` |
+| `dynamic_governor.enabled` | `true` | Enables bottleneck classification; disabling it uses balanced boosts |
+| `dynamic_governor.cv_threshold` | `0.22` | Coefficient-of-variation threshold for classification |
+| `dynamic_governor.debounce_frames` | `3` | Persistence needed before accepting a new bottleneck class |
+| `modes.<name>.margin` | See template | FPS margin subtracted from the selected target |
+| `modes.<name>.thermal_threshold` | See template | Per-mode FAS thermal threshold |
 
-:::note `[modes.*]` is required to start
-`Settings.modes` has no `#[serde(default)]`, so **at least one** `[modes.X]`
-table must exist or the daemon refuses to start. The mode named by
-`fas.default_mode` is the one whose `margin`/`thermal_threshold` drive FAS; the
-others are inactive until selected.
-:::
-
-## Key-by-key reference
-
-Legend for the **Consumed** column:
-
-- **Yes** — the daemon reads this value and it affects behavior.
-- **No** — parsed into memory but never read by the daemon (no effect if changed).
-
-### `[daemon]`
-
-Defined by `DaemonConfig`, `settings.rs:20-30`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `log_level` | string | `"info"` | Yes | `tracing` env-filter directive applied **at startup** (`main.rs`, `EnvFilter::new(level)`). Accepts anything `EnvFilter` accepts (`error`/`warn`/`info`/`debug`/`trace`, or per-target like `auriya::daemon=debug`). **Not** re-read on file reload — change the running level with the IPC `SETLOG` command instead (`src/daemon/ipc/handlers.rs`). |
-| `check_interval_ms` | integer (ms) | `2000` | Yes | Idle/foreground tick cadence. Feeds `Daemon::normal_interval_ms` (clamped ≥100 ms), used in the event-loop sleep selection (`src/daemon/engine/`). Re-read on reload. The in-game (500 ms) and screen-off (10 s) cadences stay fixed. |
-| `default_mode` | string | `"balance"` | Yes | The profile applied when no whitelisted game is foreground. Parsed via `ProfileMode::from_str_ignore_case`; unrecognized values fall back to `Balance` (`src/daemon/engine/`). Re-read on reload. Valid: `fast`, `performance`, `balance`, `powersave` (`src/common/types.rs`). |
-
-### `[cpu]`
-
-Defined by `CpuConfig`, `settings.rs:33-35`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `default_governor` | string | none (**required**) | Yes | The CPU governor written when the Balance profile is applied (the daemon's `balance_governor`, `src/daemon/engine/`). On reload, if it changed **and** the current profile is Balance, it is re-applied immediately. Value is a raw governor name written to the kernel (e.g. `schedutil`, `walt`); Auriya does not validate it against the device's available governors. |
-
-### `[dnd]`
-
-Defined by `DndConfig`, `settings.rs:38-40`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `default_enable` | bool | none (**required**) | Yes | Default `enable_dnd` for a game created via IPC `ADD_GAME` (`src/daemon/ipc/handlers.rs`). Per-game DnD in `gamelist.toml` overrides it once a game has an explicit value. |
-
-### `[window]`
-
-Defined by `WindowConfig`, `settings.rs`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `auto_rotation` | bool | `false` | Yes | Controls whether Android's automatic display orientation sensor is enabled. When `false` (default), Auriya enforces portrait orientation lock (`freeze_display_rotation(0, 0)`), preventing unintended screen rotation while using the device lying down. When `true`, Auriya allows Android accelerometer-based auto-rotation (`thaw_display_rotation(0)`). |
-
-### `[fas]`
-
-Frame-Aware Scheduling. Defined by `FasConfig`, `settings.rs:43-49`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `enabled` | bool | none (**required**) | Yes | Master switch for FAS. When `true` **and** the eBPF frame stream initialized, the daemon runs the `FasController`; when `false`, FAS scaling is bypassed (`src/daemon/pipeline/fas.rs`). |
-| `default_mode` | string | none (**required**) | Yes | Selects which `[modes.*]` entry is active, supplying the FAS `margin` and (preferentially) thermal ceiling (`FasTuning::from_settings`, `src/core/fas/`). Unknown name → default margin + `fas.thermal_threshold` fallback (logged). |
-| `thermal_threshold` | float (°C) | none (**required**) | Yes | Fallback skin-temp ceiling for FAS `Reduce`, used when the active `[modes.*]` entry omits its own `thermal_threshold` (`FasTuning::from_settings`). |
-| `poll_interval_ms` | integer (ms) | `100` | Yes | eBPF frame-poll deadline, clamped to `[1, 500]` ms (`EbpfFrameStream::new`). |
-| `target_fps` | integer | `60` | Yes | Global FAS target when a game has no per-game `target_fps` (`FasConfig.target_fps` → `FasController` construction, `src/daemon/engine/`). Per-game `target_fps` in `gamelist.toml` still overrides it at runtime. |
-
-### `[dynamic_governor]`
-
-Defined by `DynamicGovernorConfig`, `settings.rs:58-65`.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `enabled` | bool | `true` | Yes | When `false`, FAS skips bottleneck classification and treats every boost as `BoostBalanced` (full profile) instead of CPU/GPU-targeted (`FasController::tick`, `src/core/fas/controller.rs`). |
-| `cv_threshold` | float | `0.15` | Yes | Coefficient-of-variation split between GPU- and CPU-bound classification. Threaded into `BottleneckDetector::new` via `FasTuning` (`src/core/fas/`). |
-| `debounce_frames` | integer | `3` | Yes | Frames a new bottleneck class must persist before it is accepted (`BottleneckDetector::new` via `FasTuning`). |
-
-### `[ceiling]`
-
-Frequency-ceiling override applied outside game sessions / in power-save.
-Defined by `CeilingConfig`, `settings.rs:78-83`. **Absent from the shipped
-file**, so it currently runs entirely on defaults.
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `default` | string | `"balance"` | Yes | Ceiling level parsed to `CeilingLevel`; unrecognized → `Balance` (`src/daemon/engine/`). |
-| `low_freq_little_khz` | integer (kHz) or absent | `None` | Yes | Little-cluster max frequency used by the Low ceiling (`src/platform/cpu/ceiling.rs`). |
-| `low_freq_big_khz` | integer (kHz) or absent | `None` | Yes | Big-cluster equivalent (`src/platform/cpu/ceiling.rs`). |
-
-### `[modes.*]`
-
-A TOML table per mode name, deserialized into `HashMap<String, FasMode>`
-(`FasMode`, `settings.rs:52-55`).
-
-| Key | Type | Default | Consumed | Meaning & evidence |
-| --- | --- | --- | :---: | --- |
-| `margin` | float (fps) | none (required per table) | Yes | FPS headroom subtracted from the target for the **active** mode (the one named by `fas.default_mode`). Higher margin biases FAS toward boosting. Fed to `FasController` via `FasTuning` (`src/core/fas/`). |
-| `thermal_threshold` | float (°C) | none (required per table) | Yes | Skin-temp ceiling for the active mode; above it FAS forces `Reduce`. Overrides `fas.thermal_threshold` when the active mode defines it. |
-
-The shipped file defines four modes (`powersave`, `balance`, `performance`,
-`fast`). `margin`/`thermal_threshold` drive FAS tuning.
+When a game has no `target_fps`, the current FAS pipeline derives candidates from supported display rates, filters them by the applied refresh-rate limit, and falls back to 60 if the list is empty. A detected floating window uses a 30 FPS FAS target. These values control the scheduler; they do not guarantee the game will render at that rate.
 
 ## Reload behavior
 
-The settings watcher reacts to runtime edits of `settings.toml`. Verified in `DaemonContext::reload_settings` (`src/daemon/engine/`):
+The directory watcher invokes `Daemon::reload_settings` in `src/daemon/engine/mod.rs` and triggers a tick. It updates the balance governor, configured mode, normal interval, WALT settings, ceiling configuration, and shared settings. Existing FAS controllers receive tuning via `set_tuning` when their lock is available; session processing also refreshes tuning after the reload.
 
-| Key | Re-read on file change? | Effect |
-| --- | :---: | --- |
-| `cpu.default_governor` | Yes | Updates `balance_governor`; re-applies immediately only if the current profile is Balance. |
-| `daemon.default_mode` | Yes | Updates the fallback profile for the next tick. |
-| `daemon.check_interval_ms` | Yes | Updates the idle/foreground tick cadence for the next loop iteration. |
-| `[fas]` / `[dynamic_governor]` / `[modes.*]` | Yes | Re-tunes `FasController` live via `FasController::set_tuning`. |
-| everything else | No | Applied at startup (including `log_level` — use `SETLOG` over IPC). |
+Changing `fas.enabled` does not construct a missing controller. Restart after enabling FAS if it was disabled at startup, or after changing `fas.poll_interval_ms`, which belongs to the existing eBPF stream. A file reload does not reload the tracing filter. The IPC add-game DnD default remains the value captured at startup. Rotation and thermal consumers read shared settings when their application paths run; a reload does not recreate the whole daemon.
 
-## Schema sync (Rust ↔ app)
+`auriyactl reload` sends IPC `RELOAD`. Its handler reloads the game list and refreshes the balance governor and WALT state. It is narrower than the settings watcher's engine reload.
 
-The manager app's `TomlParser.kt` parses **and re-serializes every key above**
-(`TomlParser.kt` parse + serialize), so a settings save from the app rewrites the
-full key set. The Rust `Settings` struct and the Kotlin model/parser must stay in
-sync: adding or removing a key means editing **both** sides (plus the shipped
-`settings.toml`), or the app will silently re-add what only Rust dropped. There is
-no `#[serde(deny_unknown_fields)]`, so a key present in one schema but not the
-other is ignored rather than erroring.
+## Parsing and Android parity
 
-:::note FAS tuning is startup-only
-`[fas]`, `[dynamic_governor]`, and the active `[modes.*]` entry are resolved into
-the `FasController` once at construction (`FasTuning::from_settings`). Editing them
-at runtime has no effect until `auriyactl restart`.
-:::
+`Settings::load` creates a missing file from Rust defaults when possible. All top-level sections have serde defaults. Fields inside a supplied section can still be required. A parse error logs the failure and returns `Settings::default()`, so a daemon that starts successfully may be using recovered settings. Use `auriyactl config validate` to catch malformed input.
 
-## Likely to drift first
+Unknown keys are ignored. The Kotlin models and parser live in `android/app/src/main/kotlin/dev/auriya/shared/`. The current Kotlin `FasConfig` constructor still defaults polling to 300 ms, while the parser's initial value, Rust default, and shipped file use 100 ms. Its invalid-value fallback also differs for polling and CV. Preserve explicit valid values and do not assume every constructor or recovery path matches the template.
 
-- Per-key **evidence** references — they point to functions (`FasTuning::from_settings`,
-  `EbpfFrameStream::new`, `Daemon::reload_settings`) rather than line numbers, but
-  re-verify if those move.
-- The `[modes.*]` semantics and the `fast` preset, if FAS gains real per-mode
-  profiles.
-
-Re-verify against `src/core/config/settings.rs`, `src/daemon/engine/`,
-`src/core/fas/`, and `TomlParser.kt`.
+Sources: `src/core/config/settings.rs`, `src/core/fas/tuning.rs`, `src/daemon/pipeline/fas.rs`, `src/daemon/context/gamelist.rs`, and `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
