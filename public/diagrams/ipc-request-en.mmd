@@ -1,0 +1,31 @@
+sequenceDiagram
+  accTitle: IPC request, dispatch, and response
+  accDescr: A connection receives a greeting, sends a text command, and receives its command-specific response. Parser errors return ERR. A propagated handler failure can close the connection. Outer QUIT returns BYE.
+  participant C as App or CLI client
+  participant S as Socket handler
+  participant D as DaemonContext
+  participant H as Profile / platform
+  C->>S: Connect Unix stream
+  S-->>C: OK AURIYA IPC + newline
+  C->>S: SET_PROFILE PERFORMANCE + newline
+  S->>S: read_line, trim, 256-byte check, parse Command
+  alt Parser rejects the command
+    S-->>C: ERR reason + newline
+  else Valid command
+    S->>D: set_profile(Performance)
+    D->>D: Acquire profile lock
+    alt Profile lock is poisoned
+      D-->>S: Error
+      S-->>C: Handler ends, client sees EOF
+    else Lock acquired
+      D->>H: Apply profile helpers
+      H-->>D: Helper result
+      D-->>S: OK SET_PROFILE Performance or ERR SET_PROFILE reason
+      S-->>C: Text response + newline
+    end
+  end
+  Note over C,H: Acknowledgement does not verify every device node
+  opt Connection remains open
+    C->>S: QUIT + newline
+    S-->>C: BYE + newline, close
+  end

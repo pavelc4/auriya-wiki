@@ -1,0 +1,12 @@
+flowchart TD
+  accTitle: Build workflow jobs and artifacts
+  accDescr: Manual setup precedes parallel Rust and Android jobs. Their artifacts are downloaded by packaging, which uploads the module ZIP and checksum. Notifications depend on package result and available start-message state.
+  manual["workflow_dispatch"] --> setup["setup\ntools + optional start notification"]
+  setup --> rust["rust-binary\nNDK build, strip, checksums"]
+  setup --> app["android-apk\nsigning, assembleRelease"]
+  rust -->|"rust-binary artifact"| pack["package\ndownload inputs, stage module, compress"]
+  app -->|"android-apk artifact"| pack
+  pack -->|"auriya-module artifact"| output[("Module ZIP + archive checksum")]
+  setup --> notify["notify when not cancelled\ncompletion/failure requires start-message ID"]
+  pack -->|"Package result"| notify
+  output -->|"ZIP on success"| notify

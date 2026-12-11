@@ -1,0 +1,31 @@
+sequenceDiagram
+  accTitle: Configuration writes, IPC reload, and file watching
+  accDescr: The manager serializes a modeled TOML file through root shell. IPC reload and the directory watcher have different consumers. Watcher notifications trigger engine reload or whitelist rebuilding and a policy tick.
+  participant A as Manager
+  participant F as TOML on disk
+  participant I as IPC context
+  participant W as Directory watcher
+  participant E as Engine
+  A->>A: Update UI model, serialize TOML
+  A->>F: libsu: temporary file, mv, chmod
+  A->>I: auriyactl reload sends RELOAD
+  I->>F: Read gamelist and selected settings
+  I->>I: Publish game list, balance governor, WALT
+  I-->>A: OK RELOADED count or ERR RELOAD
+  Note over A,I: Shell stdout alone does not verify a successful file save
+  F-->>W: Modify / Create on final filename
+  alt settings.toml
+    W->>E: settings notification
+    E->>F: Settings::load
+    E->>E: reload_settings and tick
+  else gamelist.toml
+    W->>F: Load game list, retry parse failures
+    W->>W: Publish replacement Arc on success
+    W->>E: gamelist notification
+    E->>E: Rebuild whitelist, invalidate identity, tick
+  else blacklist.toml
+    W->>F: Load custom exclusions
+    W->>E: blacklist notification
+    E->>E: Re-evaluate probe eligibility
+  end
+  Note over I,E: IPC reload and engine watcher work can overlap

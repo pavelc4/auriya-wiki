@@ -33,27 +33,28 @@
 .sl-markdown-content tr:last-child td { border-bottom: 0; }
 .sl-markdown-content tbody tr:hover { background: var(--m3-surface-container); }
 
-/* Keep diagram source readable if the renderer cannot load. */
-pre.mermaid {
-  display: block !important;
+.architecture-diagram {
+  margin: 1.75rem 0;
+  padding: 0.75rem;
   max-width: 100%;
-  min-height: 12rem;
-  padding: 1rem !important;
-  margin-block: 1.75rem !important;
-  background: var(--m3-surface-container) !important;
-  color: var(--m3-on-surface);
-  border: 1px solid var(--m3-outline) !important;
-  border-radius: var(--m3-shape-small);
-  overflow: auto;
-  white-space: pre-wrap;
-  animation: none !important;
+  overflow-x: auto;
+  background: var(--m3-surface-container);
+  border: 0;
+  border-radius: 8px;
 }
-pre.mermaid svg {
+.architecture-diagram img {
   display: block;
-  min-width: 36rem;
+  margin-inline: auto;
   max-width: 100%;
   height: auto;
-  margin-inline: auto;
+}
+.architecture-diagram .diagram-dark { display: none; }
+[data-theme='dark'] .architecture-diagram .diagram-dark { display: block; }
+[data-theme='dark'] .architecture-diagram .diagram-light { display: none; }
+.architecture-diagram figcaption {
+  margin-top: 1rem;
+  color: var(--m3-on-surface);
+  font-size: 0.875rem;
 }
 
 .starlight-aside {
@@ -67,3 +68,18 @@ pre.mermaid svg {
   max-width: 100%;
   height: auto;
 }
+.sl-markdown-content .architecture-diagram img { max-width: 100%; }
+.sl-markdown-content .architecture-diagram.diagram-expanded img { max-width: none; }
+.diagram-size-toggle {
+  display: block;
+  min-height: 2.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--m3-surface-container-high);
+  color: var(--m3-on-surface);
+  font: inherit;
+  font-size: 0.875rem;
+}
+.diagram-size-toggle:hover { background: var(--m3-surface-container-highest); }

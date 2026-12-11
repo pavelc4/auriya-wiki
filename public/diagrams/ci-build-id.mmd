@@ -1,0 +1,12 @@
+flowchart TD
+  accTitle: Job dan artefak workflow build
+  accDescr: Setup manual mendahului job Rust dan Android paralel. Artefaknya diunduh pengemasan yang mengunggah ZIP modul dan checksum. Notifikasi bergantung pada hasil package serta ID pesan awal yang tersedia.
+  manual["workflow_dispatch"] --> setup["setup\nalat + notifikasi awal opsional"]
+  setup --> rust["rust-binary\nbuild NDK, strip, checksum"]
+  setup --> app["android-apk\nsigning, assembleRelease"]
+  rust -->|"Artefak rust-binary"| pack["package\nunduh input, siapkan modul, kompres"]
+  app -->|"Artefak android-apk"| pack
+  pack -->|"Artefak auriya-module"| output[("ZIP modul + checksum arsip")]
+  setup --> notify["notify jika tidak dibatalkan\nselesai/gagal memerlukan ID pesan awal"]
+  pack -->|"Hasil package"| notify
+  output -->|"ZIP saat berhasil"| notify

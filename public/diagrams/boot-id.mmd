@@ -1,0 +1,24 @@
+sequenceDiagram
+  accTitle: Boot modul root dan kesiapan daemon
+  accDescr: Root manager menjalankan service.sh yang menunggu boot lalu memulai daemon. Startup Rust memeriksa root dan lock, membaca konfigurasi, menyiapkan worker serta watcher, membuka IPC, lalu menjalankan tick awal. Aplikasi dan CLI dapat terhubung setelahnya.
+  participant R as Root manager
+  participant S as service.sh
+  participant D as Biner auriya
+  participant A as Android / file
+  participant C as Aplikasi atau CLI
+  R->>S: Layanan late-start
+  S->>A: Tunggu sys.boot_completed, cek penghapusan
+  S->>S: Aturan SELinux, cari biner, hentikan daemon lama
+  S->>D: setsid atau nohup, tambahkan daemon.log
+  D->>D: Diagnostik, cek root, lock instance
+  D->>A: Muat settings / gamelist / blacklist terpasang
+  D->>A: Layanan Binder, observer, mode layar
+  D->>D: Buat engine, context, worker, IPC dan watcher
+  D->>D: Tick awal, lalu loop event select
+  S->>A: Cek pidof dan keberadaan socket, hingga 5 detik
+  Note over S,D: Pemeriksaan keberadaan tidak mengirim perintah
+  C->>D: Hubungkan /dev/socket/auriya.sock
+  D-->>C: OK AURIYA IPC
+  C->>D: PING + newline
+  D-->>C: PONG + newline
+  Note over R,C: Daemon modul tetap mandiri saat aplikasi ditutup

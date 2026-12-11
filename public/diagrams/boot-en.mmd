@@ -1,0 +1,24 @@
+sequenceDiagram
+  accTitle: Root module boot and daemon readiness
+  accDescr: The root manager runs service.sh, which waits for boot and starts the daemon. Rust startup checks root and lock, reads configuration, prepares workers and watchers, binds IPC, and evaluates its first tick. App and CLI can connect afterward.
+  participant R as Root manager
+  participant S as service.sh
+  participant D as auriya binary
+  participant A as Android / files
+  participant C as App or CLI
+  R->>S: Late-start service
+  S->>A: Wait sys.boot_completed, check removal
+  S->>S: SELinux rules, resolve binary, stop stale daemon
+  S->>D: setsid or nohup, append daemon.log
+  D->>D: Diagnostics, root check, instance lock
+  D->>A: Load installed settings / gamelist / blacklist
+  D->>A: Binder services, observers, display modes
+  D->>D: Build engine, context, workers, IPC and watchers
+  D->>D: Initial tick, then select event loop
+  S->>A: Check pidof and socket existence, up to 5 seconds
+  Note over S,D: Existence probe does not send a command
+  C->>D: Connect /dev/socket/auriya.sock
+  D-->>C: OK AURIYA IPC
+  C->>D: PING + newline
+  D-->>C: PONG + newline
+  Note over R,C: Closing the app leaves the module daemon independent

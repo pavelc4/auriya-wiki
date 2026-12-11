@@ -1,0 +1,13 @@
+sequenceDiagram
+    accTitle: One stats request over the Unix socket
+    accDescr: The client receives a greeting, sends GET_STATS, reads a snapshot from the handler, then sends QUIT and receives BYE.
+    participant C as Client
+    participant I as IPC handler
+    participant S as Shared state
+    I->>C: OK AURIYA IPC
+    C->>I: GET_STATS
+    I->>S: Read state and frame history
+    S-->>I: Snapshot inputs
+    I-->>C: ApiResponse with StatsSnapshot
+    C->>I: QUIT
+    I-->>C: BYE

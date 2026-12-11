@@ -17,7 +17,7 @@ auriyactl [--socket <path>] <subcommand> [arguments]
 | --- | --- |
 | `status` | Status daemon dan telemetri yang tersedia |
 | `ping` | Memeriksa respons IPC daemon |
-| `get-pid` | Memeriksa PID daemon |
+| `get-pid` | Memeriksa paket foreground dan PID yang dilacak |
 | `enable`, `disable` | Memperbarui flag enabled pada konteks daemon |
 | `reload` | Meminta pembaruan daftar game, governor balance, dan WALT lewat IPC |
 | `restart` | Menghentikan dan menyalakan ulang secara lokal lewat service modul |
@@ -59,3 +59,26 @@ Baca `--help` setiap perintah sebelum mengubah status. Misalnya, `binder game` m
 `auriyactl restart` bekerja lokal. CLI mengirim TERM, menunggu dua detik, mengirim KILL, menghapus file lama `system_status`, mengganti nama `daemon.log` menjadi `daemon.log.old`, lalu menjalankan `service.sh` dengan output ditambahkan ke `restart.log`. Handler IPC `RESTART` memiliki implementasi terpisah. Lihat [siklus hidup IPC](/id/internals/ipc-protocol/#siklus-hidup-konfigurasi).
 
 Sumber: `src/cli/app/commands.rs`, `src/cli/app/mod.rs`, `src/cli/commands/`, dan `src/daemon/ipc/commands.rs`.
+
+## Memilih perintah diagnostik
+
+`get-pid` meminta `GETPID`, dengan balasan `PKG=<package> PID=<pid>` atau `None`. Untuk PID daemon sendiri, baca `daemon.pid` pada stats atau alat proses sistem operasi. `fg` mengueri deteksi foreground saat ini secara terpisah, sehingga perbedaan dengan `get-pid` dapat menunjukkan cache pipeline atau override injeksi.
+
+| Pertanyaan | Perintah dan penafsiran |
+| --- | --- |
+| Apakah IPC responsif? | `ping`; file socket saja belum menjawabnya |
+| Paket mana yang dipilih? | Bandingkan `fg`, `get-pid`, `status`, dan injeksi |
+| Sumber FPS mana dipakai? | `status` menampilkan sumber; `stats --json` menampilkan field terproses |
+| Apakah entri game tersimpan? | `list-games`, `config show`, dan `config validate` |
+| Apakah layanan tersedia? | `binder probe`, lalu pembacaan khusus layanannya |
+| Apakah jalur kernel/probe didukung? | `doctor`, `info`, dan log pemasangan |
+
+Untuk pengambilan singkat, jalankan `stats --stream --json --interval-ms 1000` secara interaktif dan hentikan dengan Ctrl-C. Redirect ke file merekam JSON sampel, bukan entri ring Kala mentah. `monitor` merender telemetri terminal, tanpa membuat sesi benchmark tersimpan di manajer.
+
+## Aksi runtime dan penyimpanan
+
+`set-profile`, `set-governor`, `set-fps`, injeksi, perubahan filter log, serta kontrol Binder langsung memiliki masa hidup berbeda. Tick atau reload konfigurasi berikutnya bisa memilih nilai lain. Mutasi game CLI menyimpan field didukung; edit key global bebas tetap membutuhkan manajer atau editor root. Lihat [kepemilikan konfigurasi](/id/getting-started/configuration/) saat nilai kembali setelah restart.
+
+`--socket` mengganti endpoint daemon untuk perintah socket. Opsi ini tidak mengalihkan skrip restart lokal, jalur konfigurasi, diagnostik hardware, atau panggilan Binder langsung ke perangkat lain. Periksa implementasi dan help saat mengotomasi gabungan aksi lokal serta IPC.
+
+`config validate` mengurai settings secara ketat dan memuat daftar game tanpa pembungkus pemulihan startup. File hilang masih dapat memakai default/daftar kosong. Perintah saat ini tidak mengurai `blacklist.toml` atau membuktikan dukungan governor, target, maupun preset. `config path` menampilkan jalur blacklist dan thermal default, sementara kesalahan parsing blacklist dilaporkan log loader.

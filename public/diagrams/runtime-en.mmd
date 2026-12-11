@@ -1,0 +1,8 @@
+flowchart TB
+    accTitle: Auriya runtime responsibilities
+    accDescr: The manager and CLI use the Unix socket and shared context. Android events drive the policy engine, whose adapters observe and control the operating system.
+    clients["Manager and auriyactl"] -->|"requests / replies"| ipc["Unix socket and shared context"]
+    events["Android and file events"] --> engine["Event loop and policy"]
+    ipc --- engine
+    engine --> adapters["FAS and device workers"]
+    adapters --> os["Binder and kernel interfaces"]

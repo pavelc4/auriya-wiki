@@ -39,3 +39,21 @@ See [debugging](/development/debugging/) before restarting, clearing logs, or un
 When KernelSU/APatch binary directories exist, installation and startup create Auriya symlinks under `/data/adb/ksu/bin/` and `/data/adb/ap/bin/`. Staging payload in `libs/` is removed after deployment; it is not a persistent second copy of the binaries or APK.
 
 Sources: `src/common/constants.rs`, `src/core/config/path.rs`, `src/cli/commands/restart.rs`, and `module/` scripts.
+
+## State with separate lifetimes
+
+| Location | Owner and lifetime |
+| --- | --- |
+| `/data/adb/.config/auriya/thermal_default` | Captured vendor thermal restore value, retained across daemon restarts |
+| App `filesDir/benchmark_sessions.json` | Private sampled session records owned by `BenchmarkRepository` |
+| App preferences/cache | Theme/HUD/auto-record/update/Discord state, separate from daemon TOML |
+| `/sdcard/Download/auriya/` | Exported benchmark CSV files |
+| `/sdcard/Download/AuriyaLogs.tar.gz` | Diagnostic export produced by the manager |
+| `/data/local/tmp/auriya-ota.zip` | Temporary OTA installation package |
+| `/data/local/tmp/auriya-ota.status` and `auriya-ota.log` | Detached installer result and output |
+
+`filesDir` is an Android app-private directory whose actual package path differs between release/debug installations and Android users. Use the app's export mechanism when a portable copy is needed. Installing only the APK does not create the native module's `system/bin` payload.
+
+The socket and kernel maps are transient. The instance lock file's existence is not the lock itself; the process-held lock prevents a second instance. An alive/signal marker is evidence for startup diagnostics, not a client readiness protocol. Configuration `.tmp` files belong to a write/rename sequence and should not be mistaken for additional active profiles.
+
+For backups, copy the three intended TOML files and preserve `thermal_default` when investigating stock restore state. Export app sessions and diagnostics separately. Logs, dumps, preferences, and credentials have different sharing needs; a generic copy of the entire app directory is not equivalent to a reviewed diagnostic export.

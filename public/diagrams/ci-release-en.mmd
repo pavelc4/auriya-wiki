@@ -1,0 +1,15 @@
+flowchart TD
+  accTitle: Release preparation, build, and publication
+  accDescr: A pushed tag or manual version reaches setup. Manual setup changes version files and publishes a commit and tag before builds. Tagged builds feed packaging, whose ZIP/checksum artifact feeds release publication and update metadata.
+  trigger["Pushed v* tag / manual version"] --> setup["setup: resolve release tag"]
+  setup --> manual{"Manual dispatch?"}
+  manual -->|"Yes"| version["Update Cargo versions\ncommit, tag, push"]
+  manual -->|"No"| tag["Use pushed tag"]
+  version --> builds["Tagged Rust and Android builds\nupload separate artifacts"]
+  tag --> builds
+  builds --> pack["package from tag\nZIP + checksum artifact"]
+  pack --> success{"Package success\nand not cancelled?"}
+  success -->|"Yes"| release["GitHub release upload\nZIP, checksum, requested standalone APK"]
+  success -->|"No"| stop["Skip release publication"]
+  release --> update["Rewrite update.json on main\ncommit and push"]
+  update --> notify["Optional completion notification"]

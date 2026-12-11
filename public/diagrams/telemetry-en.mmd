@@ -1,0 +1,23 @@
+flowchart TD
+  accTitle: Telemetry sampling and recording ownership
+  accDescr: GET_STATS uses published tick hardware state while STREAM_STATS owns a live collector. Both combine session, frame, battery, and system data into JSON. The app parses samples, updates UI, and optionally persists recordings.
+  tick["Daemon tick"] --> pub["publish_telemetry: session + one blocking collection job"]
+  pub --> current["Published CPU / GPU / thermal state"]
+  current --> one["GET_STATS assembly"]
+  live["Per-stream TelemetryHub, primed CPU baseline"] --> stream["STREAM_STATS assembly at requested interval"]
+  current -.->|"Missing live-group fallback"| stream
+  frame["FrameBuffer stats / fallback FPS"] --> one
+  frame --> stream
+  other["Session / daemon / Binder cache / battery / system"] --> one
+  other --> stream
+  one --> json["ApiResponse StatsSnapshot JSON line"]
+  stream --> json
+  json --> parse["StatsParser: direct LocalSocket"]
+  fallback["Connect failure: su + auriyactl stream"] --> parse
+  parse --> latest["BenchmarkRecorder StateFlow / newest Stats"]
+  latest --> ui["Manager UI"]
+  parse --> hud["OverlayService's own stream / enabled HUD metrics"]
+  latest --> enabled{"Recording enabled for session?"}
+  enabled -->|"Yes"| buffer["One BenchmarkSample per received FPS snapshot"]
+  buffer --> finalize["Finalize nonempty buffer / compute sampled summary"]
+  finalize --> disk[("App JSON file + attempted CSV export")]

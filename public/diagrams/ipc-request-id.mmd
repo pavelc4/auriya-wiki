@@ -1,0 +1,31 @@
+sequenceDiagram
+  accTitle: Permintaan, dispatch, dan balasan IPC
+  accDescr: Koneksi menerima sapaan, mengirim perintah teks, lalu menerima respons sesuai perintah. Kesalahan parser mengirim ERR. Error handler yang diteruskan dapat menutup koneksi. QUIT luar membalas BYE.
+  participant C as Klien aplikasi atau CLI
+  participant S as Handler socket
+  participant D as DaemonContext
+  participant H as Profil / platform
+  C->>S: Hubungkan stream Unix
+  S-->>C: OK AURIYA IPC + newline
+  C->>S: SET_PROFILE PERFORMANCE + newline
+  S->>S: read_line, trim, cek 256 byte, parse Command
+  alt Parser menolak perintah
+    S-->>C: ERR alasan + newline
+  else Perintah valid
+    S->>D: set_profile(Performance)
+    D->>D: Ambil lock profil
+    alt Lock profil poisoned
+      D-->>S: Error
+      S-->>C: Handler selesai, klien menerima EOF
+    else Lock didapat
+      D->>H: Jalankan helper profil
+      H-->>D: Hasil helper
+      D-->>S: OK SET_PROFILE Performance atau ERR SET_PROFILE alasan
+      S-->>C: Balasan teks + newline
+    end
+  end
+  Note over C,H: Konfirmasi belum memverifikasi setiap node perangkat
+  opt Koneksi masih terbuka
+    C->>S: QUIT + newline
+    S-->>C: BYE + newline, tutup
+  end

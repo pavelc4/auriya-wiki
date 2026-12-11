@@ -1,0 +1,38 @@
+flowchart TD
+  accTitle: Auriya communication channels
+  accDescr: Clients send text commands to the Unix socket and receive text or JSON. Configuration uses TOML files. Android callbacks drive policy, while Kala durations and hardware readings feed control and telemetry.
+  app["Compose manager / HUD / recorder"]
+  cli["auriyactl"]
+  ipc["Unix socket: /dev/socket/auriya.sock"]
+  ctx["IPC handlers / DaemonContext"]
+  files[("settings.toml / gamelist.toml / blacklist.toml")]
+  watch["Configuration watcher"]
+  engine["Daemon event loop: ingest / decide / apply"]
+  fw["Android services via native Binder"]
+  worker["Actuator FIFO worker"]
+  kala["libgui uprobe / Kala worker"]
+  fas["Duration broadcast / FPS meter / FAS"]
+  hw["Kernel procfs / sysfs"]
+  stats["StatsSnapshot / ApiResponse JSON"]
+  app -->|"Text commands + newline"| ipc
+  cli -->|"Text commands + newline"| ipc
+  ipc --> ctx
+  ctx -->|"Text / JSON replies"| ipc
+  ipc -->|"Reply or JSON stream"| app
+  ipc -->|"Reply or JSON stream"| cli
+  app -->|"TOML save through libsu"| files
+  ctx -->|"Game mutations + save"| files
+  files -->|"Modify / Create"| watch
+  watch -->|"Reload notification"| engine
+  fw -->|"ProcessEvent / display / thermal"| engine
+  engine -->|"ActuatorCmd"| worker
+  worker -->|"Parcel transaction / fallback"| fw
+  engine -->|"Attach / Detach PID"| kala
+  kala -->|"Duration, PID removed"| fas
+  fas -->|"Discrete scaling action"| engine
+  engine -->|"Profile / frequency requests"| hw
+  hw -->|"CPU / GPU / temperature readings"| stats
+  engine -->|"Published session / hardware state"| ctx
+  fas -->|"Frame history / fallback FPS"| stats
+  ctx -->|"GET_STATS / STREAM_STATS"| stats
+  stats -->|"Serialized JSON line"| ipc

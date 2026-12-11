@@ -17,7 +17,7 @@ auriyactl [--socket <path>] <subcommand> [arguments]
 | --- | --- |
 | `status` | Daemon status and available telemetry |
 | `ping` | Check the daemon's IPC response |
-| `get-pid` | Inspect the daemon PID |
+| `get-pid` | Inspect the tracked foreground package and PID |
 | `enable`, `disable` | Update the daemon context's enabled flag |
 | `reload` | Request game-list, balance-governor, and WALT refresh through IPC |
 | `restart` | Stop and relaunch locally through the module service |
@@ -59,3 +59,26 @@ Use each command's `--help` before a state-changing request. For example, `binde
 `auriyactl restart` runs locally. It sends TERM, waits two seconds, sends KILL, removes the legacy `system_status` file, renames `daemon.log` to `daemon.log.old`, then starts `service.sh` with output appended to `restart.log`. The IPC `RESTART` handler has a separate implementation. See [IPC lifecycle](/internals/ipc-protocol/#configuration-lifecycle).
 
 Sources: `src/cli/app/commands.rs`, `src/cli/app/mod.rs`, `src/cli/commands/`, and `src/daemon/ipc/commands.rs`.
+
+## Choosing the right diagnostic command
+
+`get-pid` requests `GETPID`, whose reply is `PKG=<package> PID=<pid>` or `None`. To read the daemon's own process ID, inspect `daemon.pid` in stats or use the operating system's process tools. `fg` separately queries current foreground detection, so a mismatch with `get-pid` can reveal cached pipeline state or an injection override.
+
+| Question | Commands and interpretation |
+| --- | --- |
+| Is IPC responsive? | `ping`; a socket file alone does not answer this |
+| Which package is selected? | Compare `fg`, `get-pid`, `status`, and injection state |
+| Which FPS source is used? | `status` reports source; `stats --json` reports processed fields |
+| Is a game entry persisted? | `list-games`, `config show`, and `config validate` |
+| Does a service exist? | `binder probe`, then the service-specific read command |
+| Is the kernel/probe path supported? | `doctor`, `info`, and attachment logs |
+
+For a short evidence capture, run `stats --stream --json --interval-ms 1000` interactively and stop with Ctrl-C. Redirecting it to a file records sampled JSON; it does not record raw Kala ring entries. `monitor` renders terminal output from telemetry rather than creating a persistent benchmark session in the manager.
+
+## Runtime actions and persistence
+
+`set-profile`, `set-governor`, `set-fps`, injection, log-filter changes, and direct Binder controls have different lifetimes. A later policy tick or configuration reload can select another value. CLI game mutations save supported fields; global arbitrary-key editing still requires the manager or a root file editor. Use [configuration ownership](/getting-started/configuration/) when a value reverts after restart.
+
+Selecting `--socket` changes the daemon endpoint used by socket commands. It does not redirect local restart scripts, configuration paths, hardware diagnostics, or direct Binder calls to another device. Inspect command implementation and help when automating a mix of local and IPC actions.
+
+`config validate` parses settings strictly and loads the game list without startup's recovery wrapper. A missing file can still use a default/empty value. The current validation command does not parse `blacklist.toml` or establish device support for a governor, target, or preset. `config path` lists blacklist and thermal-default paths, while blacklist parsing issues are reported by its loader logs.

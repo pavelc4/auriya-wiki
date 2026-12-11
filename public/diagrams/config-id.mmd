@@ -1,0 +1,31 @@
+sequenceDiagram
+  accTitle: Penyimpanan konfigurasi, reload IPC, dan pengawas file
+  accDescr: Manajer menserialisasi model TOML melalui root shell. Reload IPC dan pengawas direktori memiliki konsumen berbeda. Notifikasi watcher memicu reload engine atau pembaruan whitelist dan tick kebijakan.
+  participant A as Manajer
+  participant F as TOML di disk
+  participant I as Konteks IPC
+  participant W as Pengawas direktori
+  participant E as Engine
+  A->>A: Perbarui model UI, serialisasi TOML
+  A->>F: libsu: file sementara, mv, chmod
+  A->>I: auriyactl reload mengirim RELOAD
+  I->>F: Baca gamelist dan settings tertentu
+  I->>I: Publikasikan daftar game, governor balance, WALT
+  I-->>A: OK RELOADED jumlah atau ERR RELOAD
+  Note over A,I: Stdout shell saja belum memastikan file berhasil disimpan
+  F-->>W: Modify / Create pada nama file akhir
+  alt settings.toml
+    W->>E: Notifikasi settings
+    E->>F: Settings::load
+    E->>E: reload_settings dan tick
+  else gamelist.toml
+    W->>F: Baca daftar game, ulangi jika parse gagal
+    W->>W: Publikasikan Arc pengganti saat berhasil
+    W->>E: Notifikasi gamelist
+    E->>E: Bangun whitelist, invalidasi identitas, tick
+  else blacklist.toml
+    W->>F: Muat pengecualian kustom
+    W->>E: Notifikasi blacklist
+    E->>E: Evaluasi kelayakan probe
+  end
+  Note over I,E: Reload IPC dan pekerjaan watcher engine dapat bertumpang tindih

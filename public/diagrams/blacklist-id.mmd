@@ -1,0 +1,11 @@
+flowchart TD
+  accTitle: Pengecualian probe dan reload
+  accDescr: Startup atau perubahan file memuat TOML blacklist, merapikan dan menggabungkan prefix, lalu mengganti daftar saat berhasil. Paket cocok melepas atau melewati probe. Pemantauan lain dan profil mengikuti aturannya sendiri.
+  file[("blacklist.toml")] --> load["Startup / Modify / Create\nmuat, rapikan, gabungkan prefix"]
+  load --> ok{"Baca dan parse berhasil?"}
+  ok -->|"Tidak"| keep["Pertahankan daftar sebelumnya"]
+  ok -->|"Ya"| replace["Ganti daftar global\narray kosong menghapus pengecualian"]
+  replace --> match{"Paket diawali salah satu\nprefix konfigurasi?"}
+  match -->|"Ya"| detach["Lewati attach / lepas probe yang ada"]
+  match -->|"Tidak"| attach["Lanjutkan cek kelayakan probe biasa"]
+  detach --> monitor["FPS cadangan dan kebijakan profil\nmemiliki kelayakan terpisah"]

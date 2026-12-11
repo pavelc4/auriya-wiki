@@ -1,0 +1,25 @@
+sequenceDiagram
+  accTitle: Persistent telemetry stream and stop states
+  accDescr: A stream receives a start marker, primes its private collector, and returns one JSON envelope per requested tick. STOP or stream QUIT returns to the command loop; another outer QUIT closes the session.
+  participant C as Stats client
+  participant S as IPC handler
+  participant T as Per-stream TelemetryHub
+  participant D as Shared state / FPS
+  S-->>C: OK AURIYA IPC
+  C->>S: STREAM_STATS 1000 + newline
+  S-->>C: STREAM_START
+  S->>T: Create collector, prime CPU baseline
+  loop Requested interval, missed ticks skipped
+    S->>T: Read CPU / GPU / thermal
+    T-->>S: Live hardware groups
+    S->>D: Session, daemon, battery, FPS history or fallback
+    D-->>S: Snapshot inputs
+    S-->>C: ApiResponse(StatsSnapshot) JSON + newline
+    C->>C: Parse data, update UI / recording
+  end
+  C->>S: STOP or QUIT + newline
+  S-->>C: STREAM_STOPPED
+  Note over C,S: Return to outer command loop, socket stays open
+  C->>S: QUIT + newline
+  S-->>C: BYE + newline, close
+  Note over C,S: EOF or failed write also ends the stream

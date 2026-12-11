@@ -1,0 +1,25 @@
+sequenceDiagram
+  accTitle: Registrasi Binder, callback, dan aksi perangkat
+  accDescr: Auriya mempertahankan referensi observer Binder, menerima callback PID dan UID, mengantrekan event proses, mencari paket, lalu mengevaluasi kebijakan. Perintah actuator diterima berjalan pada worker FIFO terpisah dan dapat memakai fallback shell.
+  participant B as Adapter / stub Binder
+  participant A as Layanan Android
+  participant E as Engine / kebijakan
+  participant W as Worker actuator
+  B->>B: Inisialisasi ProcessState dan pool masuk
+  B->>A: activity: registerProcessObserver, objek Binder dalam Parcel
+  A-->>B: Status exception / hasil registrasi
+  B->>B: Pertahankan referensi kuat observer
+  A->>B: onForegroundActivitiesChanged(pid, uid, foreground)
+  B->>B: Urai layout transaksi sesuai SDK
+  B->>E: try_send ProcessEvent, tanpa pkg, kapasitas 32
+  E->>E: Cari paket / PID, pindahkan kerja blocking
+  E->>E: Perbarui cache, ingest / decide / apply
+  E->>W: try_send ActuatorCmd, kapasitas 64
+  W->>A: Siapkan Parcel, transact kode khusus layanan
+  alt Operasi didukung berhasil
+    A-->>W: Balasan / status exception
+  else Adapter memiliki fallback shell
+    W->>A: Fallback cmd / settings
+  end
+  Note over B,W: Antrean penuh dapat membuang event atau aksi baru
+  Note over A,E: Registrasi gagal dapat memulai polling foreground, layanan mati memicu registrasi ulang

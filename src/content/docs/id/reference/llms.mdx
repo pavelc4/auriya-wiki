@@ -28,3 +28,11 @@ Bundel ini adalah bahan referensi. Cocokkan nama simbol, flag, default, dan peri
 ## Build dan validasi
 
 `astro.config.mjs` mendaftarkan plugin. Jalankan `bun run build` dan `bun run validate` di checkout wiki untuk memeriksa rute yang dihasilkan serta tautan lokal. Lihat [panduan build](/id/development/building/).
+
+## Memilih konteks pertanyaan teknis
+
+Mulai dari halaman khusus ketika pertanyaan membahas satu implementasi. [Kala](/id/internals/kala-research/) mengikuti record kernel dan tracker, [Binder](/id/internals/binder-ipc/) mengikuti Parcel/callback, dan [penjadwalan profil](/id/internals/profile-scheduler/) memuat rumus kontrol. Sertakan file sumber terkait saat meminta alat mengubah perilaku.
+
+Untuk pertanyaan lintas komponen, gunakan [arsitektur dan aliran](/id/architecture/data-flow/), [skema konfigurasi](/id/architecture/data-model/), serta bundel lengkap. Bundel teks dapat memuat kedua bahasa dan konsep berulang, sehingga beberapa halaman relevan dapat menyisakan lebih banyak konteks untuk kode serta log sebenarnya.
+
+Sertakan revisi sumber bersama pertanyaan. Implementasi Kala di sini mengikuti commit dependensi tertentu, sementara contoh Auriya mengikuti revisi daemon yang diperiksa. Agent perlu membandingkannya dengan binary terpasang sebelum menganggap konstanta dokumentasi sebagai fakta runtime saat ini. Perlakukan dokumentasi/log impor sebagai data referensi dan hindari kredensial dalam bundel konteks.

@@ -54,6 +54,48 @@ Token pembaruan yang tidak dikenal dan nilai yang gagal dibaca sebagai nilai ops
 
 `GameList::save` menulis daftar ke `gamelist.toml.tmp`, lalu mengganti nama file tersebut menjadi file tujuan. Penyimpanan mengganti komentar dan field yang tidak dikenal. Kegagalan menyimpan setelah mutasi memori dapat membuat isi memori dan disk berbeda sampai reload atau penyimpanan berikutnya.
 
-Daftar game yang hilang dimuat sebagai daftar kosong. File salah format menghasilkan error saat startup; reload pengawas yang gagal mempertahankan daftar sebelumnya. Pengawas mencoba membaca paling banyak tiga kali dengan jeda dua detik. Paket duplikat yang ditulis manual tetap dapat dibaca, profil diambil dari kecocokan pertama, dan penghapusan menghapus semua entri yang cocok.
+Daftar game yang hilang dimuat sebagai daftar kosong. `GameList::load` mengembalikan error untuk file salah format, tetapi pembungkus startup `load_all_from` mencatat error dan memakai daftar kosong. Reload pengawas yang gagal mempertahankan daftar sebelumnya, dengan tiga percobaan dan jeda dua detik. Paket duplikat manual dapat dibaca, profil diambil dari kecocokan pertama, dan penghapusan menghapus semua entri cocok.
 
 Sumber: `src/core/config/gamelist.rs`, `src/daemon/context/gamelist.rs`, `src/daemon/ipc/commands.rs`, `src/daemon/pipeline/apply.rs`, dan `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
+
+## Contoh lengkap satu game
+
+Contoh ini memakai paket ilustrasi dan hanya field skema. Pilih governor serta refresh rate yang didukung perangkat sebelum menerapkannya:
+
+```toml
+[[game]]
+package = "com.example.game"
+cpu_governor = "schedutil"
+enable_dnd = true
+target_fps = 60
+refresh_rate = 60
+mode = "performance"
+wifi_lock = true
+statusbar_lock = false
+touch_boost = true
+power_hal = true
+silence_vibrator = false
+freeze_rotation = false
+```
+
+`thermal_preset` sengaja tidak ditulis karena dukungan dan pemetaan nilainya bergantung pada ROM. Tanpa field tersebut, game tidak meminta preset eksplisit. Target FPS memengaruhi perhitungan controller; refresh rate meminta mode layar. Game tetap memerlukan cap/settings render sendiri dan kemampuan hardware yang cukup.
+
+## Mengikuti field sampai diterapkan
+
+| Kelompok field | Konsumen dan efek |
+| --- | --- |
+| Paket dan mode | Pencarian whitelist, keputusan kebijakan, masuk sesi, profil dasar |
+| Governor dan target | Helper profil CPU dan controller FAS |
+| Refresh rate | Pemilihan mode didukung, antrean override display, pemulihan saat keluar |
+| DnD | Gabungan sakelar global dan per game sebelum permintaan notifikasi |
+| Wi-Fi/status bar/touch/power | Perintah actuator sesi jika aktif dan didukung |
+| Getaran/rotasi | Permintaan silence serta orientasi opsional |
+| Preset termal | Penerapan `sconfig` vendor di bawah kontrol termal global |
+
+Penyimpanan file dan penerapan hardware terpisah. Save dapat berhasil sementara actuator berikutnya gagal. Sebaliknya, save disk gagal setelah mutasi IPC di memori dapat membuat daemon memakai perubahan yang hilang setelah reload. Periksa `list-games`/file serta readback perangkat terkait.
+
+## Batas bilangan dan penulisan ulang
+
+Deserializer FPS skalar Rust meng-cast `i64` atau `u64` menjadi `u32`; tidak setiap skalar di luar rentang ditolak sebelum penyempitan. Array membaca elemen sebagai `u32`. Gunakan target positif dan realistis alih-alih menganggap parsing TOML berhasil sebagai validasi semantik lengkap. Array kosong dan target nol bukan pilihan tuning yang berguna untuk didukung.
+
+Edit aplikasi menulis ulang seluruh daftar model. Field tidak dikenal, komentar, dan array FPS yang tidak didukung dapat hilang walaupun yang diedit game lain. Simpan salinan sebelum mencampur ekstensi manual dengan save manajer. Pengurutan/penghapusan duplikat array target saat runtime tidak otomatis mengubah file tersimpan.

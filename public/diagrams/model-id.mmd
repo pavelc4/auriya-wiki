@@ -1,0 +1,18 @@
+flowchart TD
+  accTitle: Pemilik data dan batas serialisasi
+  accDescr: Model Kotlin dan konfigurasi Rust berbagi file TOML; event runtime dan status bersama membentuk StatsSnapshot yang dikirim sebagai JSON dan diurai Kotlin. Preferensi serta rekaman tersimpan memiliki pemilik terpisah.
+  kt["Settings / GameProfile Kotlin + TomlParser"] <-->|"Baca / serialisasi"| files[("File TOML terpasang")]
+  files -->|"Load serde"| rs["Settings / GameList / blacklist Rust"]
+  rs -->|"Snapshot Arc"| engine["Daemon / kebijakan / controller"]
+  ipc["Mutasi game IPC"] -->|"Arc::make_mut"| rs
+  rs -->|"GameList::save: file sementara + rename"| files
+  events["ProcessEvent / DaemonEvent / pembaruan watch"] --> engine
+  engine -->|"Field yang dipublikasikan"| state["CurrentState / DaemonContext"]
+  engine -->|"Nilai diterapkan/diminta sebelumnya"| last["LastState / cache adapter"]
+  state --> snap["StatsSnapshot"]
+  frame["Riwayat frame FAS / FPS cadangan"] --> snap
+  hub["TelemetryHub / bacaan baterai / sistem"] --> snap
+  snap -->|"ApiResponse + JSON newline"| parse["StatsParser / model Stats Kotlin"]
+  parse --> ui["Compose / HUD / perekam"]
+  prefs[("Preferensi aplikasi / flag auto-record")] --> ui
+  ui -->|"Ringkasan dari sampel"| store[("benchmark_sessions.json / ekspor CSV")]

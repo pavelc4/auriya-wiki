@@ -1,0 +1,13 @@
+flowchart TD
+  accTitle: Pemilihan sumber FPS
+  accDescr: Meter mengutamakan durasi Kala baru, lalu callback SurfaceFlinger segar, kemudian bacaan sysfs. Sumber berhasil dibatasi nilai layar. Jika semua sumber hilang, tidak ada bacaan FPS.
+  read["FpsMeter::read"] --> ebpf{"Durasi Kala valid\nbelum melewati 750 ms?"}
+  ebpf -->|"Ya"| mean["FPS = jumlah / total durasi\n30 durasi terbaru"]
+  ebpf -->|"Tidak"| sf{"Callback SurfaceFlinger\nbelum melewati 1 detik?"}
+  sf -->|"Ya"| aggregate["FPS agregat callback"]
+  sf -->|"Tidak"| sysfs{"Bacaan sysfs bisa dipakai?"}
+  sysfs -->|"Ya"| vendor["Nilai FPS vendor"]
+  sysfs -->|"Tidak"| missing["Tidak ada bacaan FPS"]
+  mean --> clamp["Batasi sesuai nilai layar\nkembalikan FPS + sumber"]
+  aggregate --> clamp
+  vendor --> clamp

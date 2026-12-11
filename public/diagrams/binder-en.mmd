@@ -1,0 +1,25 @@
+sequenceDiagram
+  accTitle: Binder registration, callback, and device action
+  accDescr: Auriya retains a Binder observer reference, receives PID and UID callbacks, queues a process event, resolves the package, and evaluates policy. Accepted actuator commands run on a separate FIFO worker and can use shell fallback.
+  participant B as Binder adapter / stub
+  participant A as Android services
+  participant E as Engine / policy
+  participant W as Actuator worker
+  B->>B: Initialize ProcessState and inbound pool
+  B->>A: activity: registerProcessObserver, Binder object in Parcel
+  A-->>B: Exception status / registration result
+  B->>B: Retain strong observer reference
+  A->>B: onForegroundActivitiesChanged(pid, uid, foreground)
+  B->>B: Decode SDK-specific transaction layout
+  B->>E: try_send ProcessEvent, pkg absent, capacity 32
+  E->>E: Resolve package / PID with blocking work offloaded
+  E->>E: Update status cache, ingest / decide / apply
+  E->>W: try_send ActuatorCmd, capacity 64
+  W->>A: Prepare Parcel, transact service-specific code
+  alt Supported operation succeeds
+    A-->>W: Reply / exception status
+  else Adapter has a shell fallback
+    W->>A: cmd / settings fallback
+  end
+  Note over B,W: Full queues may drop new events or actions
+  Note over A,E: Registration failure can start foreground polling, service death requests re-registration

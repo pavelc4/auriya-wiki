@@ -1,0 +1,23 @@
+flowchart TD
+  accTitle: Urutan keputusan kebijakan dan efek sesi
+  accDescr: Kebijakan memeriksa layar, foreground, battery saver, identitas sebelumnya, dan validitas proses sebelum memilih masuk game, FAS, pemantauan, atau pembersihan. Layar bangun memaksa masuk game ulang.
+  tick["Tick: ingest daya / paket / kandidat PID"] --> screen{"Layar mati?"}
+  screen -->|"Ya"| power["Powersave / lepas sesi game"]
+  screen -->|"Tidak"| fg{"Paket foreground ada?"}
+  fg -->|"Tidak"| none["NoForeground / pembersihan"]
+  fg -->|"Ya"| saver{"Battery saver dan di luar whitelist?"}
+  saver -->|"Ya"| power
+  saver -->|"Tidak"| same{"Paket sama dan proses valid?"}
+  same -->|"Ya"| eligible{"Whitelist + FAS aktif + controller ada?"}
+  eligible -->|"Ya"| fas["SameAppFas: pilih target, sinkronkan probe, tick controller"]
+  eligible -->|"Tidak"| monitor["SameAppMonitor: lanjut memantau"]
+  same -->|"Tidak"| game{"Whitelist dengan PID foreground?"}
+  game -->|"Ya"| enter["EnterGame: profil dasar + sesi + sakelar game"]
+  game -->|"Tidak"| normal["NonWhitelisted: bersihkan / default runtime"]
+  enter --> actions["Antrean actuator / worker probe / helper profil"]
+  fas --> actions
+  power --> publish["Publikasikan status / event atau timer berikutnya"]
+  none --> publish
+  normal --> publish
+  monitor --> publish
+  actions --> publish

@@ -1,0 +1,12 @@
+flowchart TD
+  accTitle: Identitas foreground dan deteksi game
+  accDescr: Binder atau observer cadangan memperbarui cache identitas. Ingest mengutamakan paket injeksi, mencari foreground dan kandidat proses, lalu mengevaluasi whitelist serta validitas proses. PID keluar memicu evaluasi ulang.
+  android["Callback Android / foreground cadangan"] --> cache["Cari paket, perbarui SystemStatusCache"]
+  cache --> ingest["Ingest: injeksi mengungguli cache\ncari foreground jika belum ada"]
+  inject["INJECT / CLEAR_INJECT"] --> ingest
+  ingest --> discover["Cari kandidat PID paket\ncgroup, lalu procfs jika perlu"]
+  discover --> valid["Validasi PID / paket\nurutkan menurut waktu CPU kumulatif"]
+  valid --> policy["Kebijakan: daya + whitelist\npaket sebelumnya + PID layak"]
+  policy --> entry["Masuk game / FAS / pantau / bersihkan"]
+  entry --> track["PidTracker: pidfd atau procfs cadangan"]
+  track -->|"PidExited"| cache

@@ -33,3 +33,19 @@ An absent FPS target uses display-rate candidates in the FAS pipeline. Rust also
 The settings watcher can retune an existing FAS controller. Restart to recreate the eBPF stream after changing its polling interval, or to construct a controller that was disabled at startup. See [reload limits](/reference/settings/#reload-behavior).
 
 Change one setting at a time and replay the same game scene. Record FPS lows, frame-time deviation, temperature, and battery data when those sources are available. A fallback snapshot with one FPS sample cannot establish frame-time percentiles, and a short recording cannot establish long-session thermal behavior.
+
+## Interpret the feedback before choosing a change
+
+A larger FAS margin lowers its adjusted target. It makes the proportional calculation less demanding for the same interval; it is not an extra frequency boost. A smaller margin moves the calculation closer to the nominal target. The `Gpu`/`Cpu` class comes from variation in intervals, not direct proof of GPU or CPU saturation. See the [formula and worked example](/internals/profile-scheduler/#proportional-calculation-with-units).
+
+`poll_interval_ms` limits a receive wait in the eBPF worker. It does not set the game's FPS or delay every available frame by that amount. `daemon.check_interval_ms` controls normal policy timing, while in-game policy uses its own 500 ms timer. The HUD/stream interval controls client sampling. Changing one of these should not be described as changing all three cadences.
+
+If FPS approximately halves or quarters when the source changes, first inspect Kala's buffer recurrence and chosen symbol. If it rises above a game's reported rate, compare compositor/sysfs scope and display clamping. Tuning frequencies cannot repair an incorrectly interpreted measurement source.
+
+## Run a repeatable comparison
+
+Record the game scene/settings, target and refresh request, source, app/daemon version, starting temperature, charger state, and competing modules. Capture a baseline, change one parameter, and repeat with a comparable thermal starting state. Continue long enough to observe the issue you are evaluating, such as heat-related reduction or a scene transition.
+
+Keep the original sampled CSV as well as the manager's summary. Its summary can trim loading/low-rate samples and snap to a dominant rate. Compare raw sample columns when judging a rare hitch; a pleasing average can coexist with a missed frame event, source handover, or fallback.
+
+Battery current is a sampled sensor value whose sign and scaling follow the driver adapter. It is not an energy measurement over the run. Establishing battery/efficiency improvement requires a defined duration, comparable workload, and appropriate measurement beyond a single telemetry card.

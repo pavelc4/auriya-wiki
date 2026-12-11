@@ -1,0 +1,21 @@
+flowchart TD
+  accTitle: Penyerahan grafis menuju Kala, FPS, dan FAS
+  accDescr: Panggilan libgui target memicu uprobe masuk. Record kernel melewati ring buffer menuju tracker buffer userspace, lalu durasi dikirim ke pelanggan FPS dan FAS terpisah. FAS memilih aksi diskret, sementara telemetri menserialisasi statistik frame.
+  pid["Kebijakan memilih PID game yang layak"] --> cmd["Perintah Attach / Detach + balasan oneshot"]
+  cmd --> worker["Worker auriya-ebpf memiliki FrameProbe"]
+  worker --> attach["Cari simbol libgui / load / attach uprobe"]
+  game["Game memanggil entry libgui yang dipantau"] --> probe["emit kernel: identitas buffer + timestamp"]
+  attach -.-> probe
+  probe --> ring["Ring buffer BPF"]
+  ring --> tracker["Tracker userspace: interval buffer dipakai ulang"]
+  tracker --> recv["recv_with_deadline: PID + Duration"]
+  recv --> bus["Broadcast Auriya: hanya Duration, kapasitas 4096"]
+  bus --> meter["Cursor FpsMeter: jendela interval terbaru"]
+  bus --> fas["Cursor FrameSource: riwayat FrameBuffer"]
+  meter --> fallback["eBPF usang: fallback SurfaceFlinger / sysfs"]
+  fas --> controller["Warmup / target / suhu / keputusan proporsional"]
+  controller --> action["BoostCpu / BoostGpu / BoostBalanced / Maintain / Reduce"]
+  action --> platform["Helper profil / adapter CPU / GPU"]
+  fas --> stats["Statistik frame untuk telemetri JSON"]
+  meter --> stats
+  fallback --> stats

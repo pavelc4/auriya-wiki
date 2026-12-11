@@ -70,3 +70,26 @@ Perintah aktuator manual mengubah status perangkat. Saat menguji satu operasi, c
 Buka laporan di [GitHub Issues Auriya](https://github.com/pavelc4/auriya/issues) dengan versi aplikasi/daemon terpasang, perangkat dan SoC, Android/ROM/kernel, root manager, paket terdampak, langkah reproduksi, hasil yang diharapkan, hasil aktual, serta log terkait. Sertakan waktu/sesi masalah dan apakah masalah berulang setelah reboot bersih.
 
 Lampirkan ekspor diagnostik yang sudah diperiksa atau cuplikan terkait. Nyatakan data yang tidak ada sebagai tidak tersedia, dan kaitkan pengukuran perangkat dengan proses pengambilan aslinya. Jangan menyalin output contoh perangkat seolah-olah berasal dari ponselmu.
+
+## Cari batas pertama yang gagal
+
+| Bukti | Batas yang diperiksa |
+| --- | --- |
+| Tidak ada proses, boot error ada | Root/instance/konfigurasi/startup |
+| Proses ada, socket tidak responsif | Startup listener, izin/SELinux, atau stall task/event |
+| Paket/PID salah | Pemetaan callback, injeksi, kandidat procfs, cache, dan liveness |
+| Game benar, attach error | Verifikasi BPF, izin, simbol libgui, atau scope target |
+| Attach berhasil, interval tidak ada | Aktivitas entry point, argumen, counter ring, tracker buffer |
+| Interval ada, FPS tampilan berbeda | Filter, jendela, fallback sumber, perulangan buffer, serta snapping |
+| State diminta ada, hardware berbeda | Antrean actuator, kebijakan error, vendor overwrite, dan readback |
+| Hanya aplikasi macet | Stack main thread, stream/save aplikasi, lifecycle, dan bukti exit historis |
+
+Pada Kala, `submitted`, `ring_drops`, serta `arg_read_fails` mewakili tahap berbeda. Konstruktor berhasil hanya membuktikan poller siap. Pada Binder, descriptor cocok belum membuktikan nomor transaksi atau offset benar. Pakai jalur rinci [Kala](/id/internals/kala-research/) serta [Binder](/id/internals/binder-ipc/) agar milestone tersebut tidak diperlakukan sama.
+
+## Menafsirkan laporan watchdog dan crash
+
+Watchdog UI mengirim ping main looper dan menunggu ping selesai. Laporan mengambil stack jika ping masih tertunda melewati ambang, dengan pengecualian sesi debugger. Ini bukan event yang sama dengan Android menyatakan ANR. Exit historis dapat memberi alasan/trace sistem setelahnya untuk dibandingkan dengan laporan aplikasi.
+
+Watchdog daemon merekam pekerjaan non-idle yang melebihi ambang. Wait channel dapat menunjukkan lokasi thread tidur, tetapi belum menjelaskan semua sebab atau pemilik lock sebelumnya. Laporan panic dan marker sinyal juga merupakan jalur bukti terpisah. Pertahankan informasi `run`/sesi/urutan agar marker lama tidak dikaitkan ke proses baru.
+
+Saat reproduksi, catat aksi terakhir berhasil, konfigurasi berubah, serta apakah masalah terjadi sebelum/sesudah sleep atau perpindahan aplikasi. Restart dapat mengganti/menghapus log serta mereset cache/probe sehingga gejala berubah. Simpan run pertama sebelum memakai restart sebagai pemulihan.

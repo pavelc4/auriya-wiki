@@ -1,0 +1,23 @@
+flowchart TD
+  accTitle: Pengambilan telemetri dan pemilik rekaman
+  accDescr: GET_STATS memakai publikasi hardware tick sedangkan STREAM_STATS memiliki kolektor langsung sendiri. Keduanya menyusun sesi, frame, baterai, dan data sistem menjadi JSON. Aplikasi mengurai sampel, memperbarui UI, dan dapat menyimpan rekaman.
+  tick["Tick daemon"] --> pub["publish_telemetry: sesi + satu pekerjaan koleksi blocking"]
+  pub --> current["Publikasi status CPU / GPU / suhu"]
+  current --> one["Penyusunan GET_STATS"]
+  live["TelemetryHub per stream, baseline CPU disiapkan"] --> stream["Penyusunan STREAM_STATS sesuai interval permintaan"]
+  current -.->|"Fallback grup langsung yang hilang"| stream
+  frame["Statistik FrameBuffer / FPS cadangan"] --> one
+  frame --> stream
+  other["Sesi / daemon / cache Binder / baterai / sistem"] --> one
+  other --> stream
+  one --> json["Baris JSON ApiResponse StatsSnapshot"]
+  stream --> json
+  json --> parse["StatsParser: LocalSocket langsung"]
+  fallback["Koneksi gagal: su + stream auriyactl"] --> parse
+  parse --> latest["StateFlow BenchmarkRecorder / Stats terbaru"]
+  latest --> ui["UI manajer"]
+  parse --> hud["Stream sendiri OverlayService / metrik HUD aktif"]
+  latest --> enabled{"Rekaman aktif untuk sesi?"}
+  enabled -->|"Ya"| buffer["Satu BenchmarkSample per snapshot FPS diterima"]
+  buffer --> finalize["Finalisasi buffer berisi / hitung ringkasan sampel"]
+  finalize --> disk[("File JSON aplikasi + percobaan ekspor CSV")]

@@ -1,0 +1,12 @@
+flowchart TD
+  accTitle: Foreground identity and game detection
+  accDescr: Binder or fallback observation updates cached identity. Ingestion prioritizes an injected package, resolves missing foreground state and candidate processes, then evaluates whitelist and process validity. PID exit triggers reevaluation.
+  android["Android callback / foreground fallback"] --> cache["Resolve package, update SystemStatusCache"]
+  cache --> ingest["Ingest: injection overrides cache\nquery foreground if missing"]
+  inject["INJECT / CLEAR_INJECT"] --> ingest
+  ingest --> discover["Find package PID candidates\ncgroups, then procfs as needed"]
+  discover --> valid["Validate PID / package\nrank candidates by cumulative CPU time"]
+  valid --> policy["Policy: power state + whitelist\nprevious package + usable PID"]
+  policy --> entry["Enter game / FAS / monitor / cleanup"]
+  entry --> track["PidTracker: pidfd or procfs fallback"]
+  track -->|"PidExited"| cache

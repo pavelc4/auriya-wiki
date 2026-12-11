@@ -1,0 +1,23 @@
+flowchart TD
+  accTitle: Ordered policy decision and session effects
+  accDescr: Policy checks screen, foreground, battery saver, current identity, and process validity before choosing game entry, FAS, monitoring, or a cleanup path. Screen wake forces game re-entry.
+  tick["Tick: ingest power / package / PID candidates"] --> screen{"Screen off?"}
+  screen -->|"Yes"| power["Powersave / release game session"]
+  screen -->|"No"| fg{"Foreground package exists?"}
+  fg -->|"No"| none["NoForeground / cleanup"]
+  fg -->|"Yes"| saver{"Battery saver and not whitelisted?"}
+  saver -->|"Yes"| power
+  saver -->|"No"| same{"Same package and valid process?"}
+  same -->|"Yes"| eligible{"Whitelisted + FAS enabled + controller exists?"}
+  eligible -->|"Yes"| fas["SameAppFas: select target, sync probes, controller tick"]
+  eligible -->|"No"| monitor["SameAppMonitor: keep monitoring"]
+  same -->|"No"| game{"Whitelisted with focused PID?"}
+  game -->|"Yes"| enter["EnterGame: baseline profile + session + game switches"]
+  game -->|"No"| normal["NonWhitelisted: cleanup / runtime default"]
+  enter --> actions["Actuator queue / probe worker / profile helpers"]
+  fas --> actions
+  power --> publish["Publish state / next event or timer"]
+  none --> publish
+  normal --> publish
+  monitor --> publish
+  actions --> publish

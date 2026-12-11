@@ -1,0 +1,25 @@
+sequenceDiagram
+  accTitle: Stream telemetri persisten dan keadaan berhenti
+  accDescr: Stream menerima marker mulai, mengambil baseline kolektor sendiri, lalu mengirim satu envelope JSON per tick permintaan. STOP atau QUIT stream kembali ke loop perintah; QUIT luar berikutnya menutup sesi.
+  participant C as Klien statistik
+  participant S as Handler IPC
+  participant T as TelemetryHub per stream
+  participant D as Status bersama / FPS
+  S-->>C: OK AURIYA IPC
+  C->>S: STREAM_STATS 1000 + newline
+  S-->>C: STREAM_START
+  S->>T: Buat kolektor, ambil baseline CPU
+  loop Interval permintaan, tick tertinggal dilewati
+    S->>T: Baca CPU / GPU / suhu
+    T-->>S: Grup hardware langsung
+    S->>D: Sesi, daemon, baterai, riwayat FPS atau fallback
+    D-->>S: Input snapshot
+    S-->>C: JSON ApiResponse(StatsSnapshot) + newline
+    C->>C: Urai data, perbarui UI / rekaman
+  end
+  C->>S: STOP atau QUIT + newline
+  S-->>C: STREAM_STOPPED
+  Note over C,S: Kembali ke loop perintah luar, socket tetap terbuka
+  C->>S: QUIT + newline
+  S-->>C: BYE + newline, tutup
+  Note over C,S: EOF atau gagal tulis juga mengakhiri stream

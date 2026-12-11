@@ -1,0 +1,15 @@
+flowchart TD
+  accTitle: User actions and their execution paths
+  accDescr: Installation reaches the root manager and boot service. Runtime commands reach the socket, configuration writes reach the watcher, and live statistics return to app UI and recordings. Automatic game detection runs independently of the UI.
+  user["User"] --> install["Flash module / reboot"]
+  install --> service["Root manager / service.sh"]
+  service --> daemon["Root daemon"]
+  user --> app["Manager UI / terminal CLI"]
+  app -->|"Runtime command"| ipc["Unix socket handler"]
+  ipc --> daemon
+  app -->|"Persist configuration"| files[("TOML files")]
+  files -->|"Watcher reload"| daemon
+  android["Android foreground event"] -->|"Automatic game policy"| daemon
+  daemon -->|"Profile and game actions"| device["Android services / kernel nodes"]
+  daemon -->|"JSON stats"| live["UI / HUD / recorder"]
+  live -->|"Sampled recording"| saved[("App storage / CSV export")]

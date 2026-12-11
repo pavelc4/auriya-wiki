@@ -70,3 +70,26 @@ Manual actuator commands change device state. When testing one, record the origi
 Open an issue at [Auriya GitHub Issues](https://github.com/pavelc4/auriya/issues) with the installed app/daemon version, device and SoC, Android/ROM/kernel, root manager, affected package, reproduction steps, expected result, actual result, and relevant logs. Include the time/session where the issue occurred and state whether it reproduces after a clean reboot.
 
 Attach a reviewed diagnostic export or the relevant excerpts. Describe missing data as missing, and keep device measurements tied to their actual run. Do not copy example hardware output as if it came from your phone.
+
+## Find the first failing boundary
+
+| Evidence | Boundary to investigate |
+| --- | --- |
+| No process, boot error exists | Root/instance/configuration/startup path |
+| Process exists, no responsive socket | Listener startup, permissions/SELinux, or event/task stall |
+| Wrong package/PID | Callback mapping, injection, procfs candidates, cache, and liveness |
+| Correct game, attach error | BPF verification, permission, libgui symbol, or target scope |
+| Attach succeeds, no intervals | Entry point activity, argument reads, ring counters, buffer tracker |
+| Intervals exist, displayed FPS differs | Filtering, windows, source fallback, buffer recurrence, and snapping |
+| State says requested, hardware differs | Actuator queue, adapter error policy, vendor overwrite, and readback |
+| App alone stalls | Main thread stacks, app stream/save path, lifecycle, and historical exit evidence |
+
+For Kala, `submitted`, `ring_drops`, and `arg_read_fails` describe different stages. A constructor success only establishes poller setup. For Binder, matching descriptors do not establish correct transaction numbers or offsets. Use the detailed [Kala](/internals/kala-research/) and [Binder](/internals/binder-ipc/) paths to avoid treating those milestones as interchangeable.
+
+## Interpret watchdog and crash reports
+
+The UI watchdog posts a main-looper ping and waits for it to clear. A report captures stacks when that ping remains pending past its threshold, excluding debugger sessions. It is not the same event as Android declaring an ANR. Historical exit information may provide a later system reason and trace that should be compared with the app report.
+
+The daemon watchdog records a non-idle job that outlived its threshold. A wait channel can show where a thread was sleeping, but does not identify every cause or all prior lock owners. A panic report and a signal marker are also separate evidence paths. Keep `run`/session/sequence information so an old marker is not attributed to the new process.
+
+When reproducing, record the last successful action, the changed configuration, and whether the problem is before or after sleep/app switch. Restarting can rename/clear logs and reset caches/probes, changing the symptom. Preserve the first run before using restart as a recovery step.

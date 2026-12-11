@@ -1,0 +1,13 @@
+sequenceDiagram
+    accTitle: Satu permintaan statistik lewat socket Unix
+    accDescr: Klien menerima sapaan, mengirim GET_STATS, membaca snapshot dari handler, lalu mengirim QUIT dan menerima BYE.
+    participant C as Klien
+    participant I as Handler IPC
+    participant S as Keadaan bersama
+    I->>C: OK AURIYA IPC
+    C->>I: GET_STATS
+    I->>S: Baca keadaan dan riwayat frame
+    S-->>I: Data penyusun snapshot
+    I-->>C: ApiResponse berisi StatsSnapshot
+    C->>I: QUIT
+    I-->>C: BYE

@@ -113,3 +113,24 @@ Changing `fas.enabled` does not construct a missing controller. Restart after en
 Unknown keys are ignored. The Kotlin models and parser live in `android/app/src/main/kotlin/dev/auriya/shared/`. The current Kotlin `FasConfig` constructor still defaults polling to 300 ms, while the parser's initial value, Rust default, and shipped file use 100 ms. Its invalid-value fallback also differs for polling and CV. Preserve explicit valid values and do not assume every constructor or recovery path matches the template.
 
 Sources: `src/core/config/settings.rs`, `src/core/fas/tuning.rs`, `src/daemon/pipeline/fas.rs`, `src/daemon/context/gamelist.rs`, and `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
+
+## How settings become decisions
+
+`daemon.default_mode` and the shared runtime active mode provide default-profile state. Game entry can select a per-game mode, and continuing FAS resolves its margin/thermal limit from that active profile. `fas.default_mode` therefore does not permanently override every game's tuning. `fas.target_fps` is parsed but does not replace the current pipeline's per-game/display-derived target selection.
+
+Margin is subtracted: `adjusted_target = max(target + offset - margin, 1)`. Raising it relaxes the proportional target for a fixed interval. `cv_threshold` separates low-variance slow intervals into the GPU heuristic and higher-variance ones into CPU. `debounce_frames` advances per classification call rather than every raw event received. Read the [full controller calculation](/internals/profile-scheduler/) before changing these values.
+
+The temperature thresholds belong to the controller's chosen thermal source. They are not battery-temperature targets, evidence that all sensor types measure the same place, or permission to bypass the ROM's protection. `thermal.enabled` gates vendor preset application; it is separate from the FAS temperature comparison.
+
+## Reload checklist by consumer
+
+| Change | Verification |
+| --- | --- |
+| Governor/default mode/timer | Inspect loaded state/log after the watcher tick; game state can choose another profile |
+| Margin/CV/thermal tuning | Inspect FAS evaluation after a live reload and active-mode resolution |
+| Poll interval | Restart to recreate the stream, then check the logged interval |
+| Enable FAS after disabled startup | Restart to construct the missing controller |
+| Log filter | Use `set-log` or restart; file reload alone does not reload tracing |
+| DnD default for newly added IPC games | Restart to change the startup-captured add-game default |
+
+There is no schema-level rejection of every unknown mode, out-of-range semantic value, or misspelled key. `config validate` checks the implemented parser, and runtime logs identify fallback behavior. Preserve complete sections when hand-editing because serde defaults on a missing section differ from required fields inside a present section.

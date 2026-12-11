@@ -1,0 +1,15 @@
+flowchart TD
+  accTitle: Persiapan, build, dan publikasi rilis
+  accDescr: Push tag atau versi manual mencapai setup. Setup manual mengubah versi dan memublikasikan commit serta tag sebelum build. Build tag mengisi pengemasan yang meneruskan artefak ZIP/checksum ke publikasi rilis dan metadata pembaruan.
+  trigger["Push tag v* / versi manual"] --> setup["setup: tentukan tag rilis"]
+  setup --> manual{"Dispatch manual?"}
+  manual -->|"Ya"| version["Perbarui versi Cargo\ncommit, tag, push"]
+  manual -->|"Tidak"| tag["Pakai tag yang dipush"]
+  version --> builds["Build Rust dan Android dari tag\nunggah artefak terpisah"]
+  tag --> builds
+  builds --> pack["package dari tag\nartefak ZIP + checksum"]
+  pack --> success{"Package berhasil\ndan tidak dibatalkan?"}
+  success -->|"Ya"| release["Unggah rilis GitHub\nZIP, checksum, permintaan APK mandiri"]
+  success -->|"Tidak"| stop["Lewati publikasi rilis"]
+  release --> update["Tulis ulang update.json di main\ncommit dan push"]
+  update --> notify["Notifikasi selesai opsional"]

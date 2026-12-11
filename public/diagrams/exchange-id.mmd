@@ -1,0 +1,38 @@
+flowchart TD
+  accTitle: Kanal pertukaran data Auriya
+  accDescr: Klien mengirim perintah teks ke socket Unix dan menerima teks atau JSON. Konfigurasi memakai TOML. Callback Android memicu kebijakan, sementara durasi Kala dan bacaan hardware mengisi kontrol serta telemetri.
+  app["Manajer Compose / HUD / perekam"]
+  cli["auriyactl"]
+  ipc["Socket Unix: /dev/socket/auriya.sock"]
+  ctx["Handler IPC / DaemonContext"]
+  files[("settings.toml / gamelist.toml / blacklist.toml")]
+  watch["Pengawas konfigurasi"]
+  engine["Loop daemon: ingest / decide / apply"]
+  fw["Layanan Android melalui Binder native"]
+  worker["Worker FIFO actuator"]
+  kala["Uprobe libgui / worker Kala"]
+  fas["Broadcast durasi / meter FPS / FAS"]
+  hw["Procfs / sysfs kernel"]
+  stats["StatsSnapshot / JSON ApiResponse"]
+  app -->|"Perintah teks + newline"| ipc
+  cli -->|"Perintah teks + newline"| ipc
+  ipc --> ctx
+  ctx -->|"Balasan teks / JSON"| ipc
+  ipc -->|"Balasan atau stream JSON"| app
+  ipc -->|"Balasan atau stream JSON"| cli
+  app -->|"Save TOML melalui libsu"| files
+  ctx -->|"Mutasi game + save"| files
+  files -->|"Modify / Create"| watch
+  watch -->|"Notifikasi reload"| engine
+  fw -->|"ProcessEvent / layar / suhu"| engine
+  engine -->|"ActuatorCmd"| worker
+  worker -->|"Transaksi Parcel / fallback"| fw
+  engine -->|"Attach / Detach PID"| kala
+  kala -->|"Duration, PID dilepas"| fas
+  fas -->|"Aksi scaling diskret"| engine
+  engine -->|"Permintaan profil / frekuensi"| hw
+  hw -->|"Bacaan CPU / GPU / suhu"| stats
+  engine -->|"Publikasi sesi / status hardware"| ctx
+  fas -->|"Riwayat frame / FPS cadangan"| stats
+  ctx -->|"GET_STATS / STREAM_STATS"| stats
+  stats -->|"Baris JSON terserialisasi"| ipc

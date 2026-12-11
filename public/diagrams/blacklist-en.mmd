@@ -1,0 +1,11 @@
+flowchart TD
+  accTitle: Probe exclusion and reload
+  accDescr: Startup or file change loads blacklist TOML, trims and merges prefixes, and replaces the current list on success. Matching packages detach or skip probes. Other monitoring and profile decisions retain their own rules.
+  file[("blacklist.toml")] --> load["Startup / Modify / Create\nload, trim, merge prefixes"]
+  load --> ok{"Read and parse succeeded?"}
+  ok -->|"No"| keep["Keep previous list"]
+  ok -->|"Yes"| replace["Replace global list\nempty array clears exclusions"]
+  replace --> match{"Package starts with\nany configured prefix?"}
+  match -->|"Yes"| detach["Skip attach / detach existing probes"]
+  match -->|"No"| attach["Continue normal probe eligibility checks"]
+  detach --> monitor["FPS fallbacks and profile policy\nhave separate eligibility"]

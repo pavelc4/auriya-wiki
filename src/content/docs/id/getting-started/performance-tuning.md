@@ -33,3 +33,19 @@ Target FPS yang tidak diisi memakai kandidat refresh rate layar pada pipeline FA
 Pengawas settings dapat memperbarui tuning controller FAS yang sudah ada. Lakukan restart untuk membuat ulang aliran eBPF setelah mengubah interval polling, atau membuat controller yang mati saat startup. Lihat [batas reload](/id/reference/settings/#perilaku-reload).
 
 Ubah satu setelan setiap kali dan ulangi adegan game yang sama. Catat FPS low, simpangan waktu frame, suhu, dan data baterai jika sumbernya tersedia. Snapshot cadangan dengan satu sampel FPS tidak bisa membuktikan persentil waktu frame, dan rekaman singkat belum mewakili kondisi termal sesi panjang.
+
+## Tafsirkan feedback sebelum memilih perubahan
+
+Margin FAS lebih besar menurunkan target yang disesuaikan. Perhitungan proporsional menjadi lebih longgar untuk interval sama; margin bukan tambahan boost frekuensi. Margin lebih kecil mendekatkan perhitungan ke target nominal. Kelas `Gpu`/`Cpu` berasal dari variasi interval, bukan bukti langsung saturasi GPU/CPU. Lihat [rumus serta contoh](/id/internals/profile-scheduler/#perhitungan-proporsional-dan-satuannya).
+
+`poll_interval_ms` membatasi waktu tunggu receive worker eBPF. Nilai ini tidak menentukan FPS game atau menunda setiap frame tersedia selama interval tersebut. `daemon.check_interval_ms` mengatur timing kebijakan biasa, sementara game memakai timer 500 ms sendiri. Interval HUD/stream mengatur sampling klien. Mengubah satu nilai tidak berarti mengubah ketiga cadence sekaligus.
+
+Jika FPS kira-kira terbagi dua atau empat saat sumber berubah, periksa perulangan buffer Kala dan simbol terpilih terlebih dahulu. Jika FPS melebihi rate game, bandingkan cakupan compositor/sysfs dan pembatasan display. Tuning frekuensi tidak memperbaiki makna sumber pengukuran yang salah.
+
+## Membuat perbandingan yang dapat diulang
+
+Catat adegan/settings game, target dan permintaan refresh, sumber, versi aplikasi/daemon, suhu awal, keadaan charger, serta modul lain. Ambil baseline, ubah satu parameter, lalu ulangi dengan keadaan termal awal yang sebanding. Lanjutkan cukup lama untuk mengamati masalah yang dinilai, seperti reduksi akibat panas atau perpindahan adegan.
+
+Simpan CSV sampel asli bersama ringkasan manajer. Ringkasan dapat memangkas sampel loading/rate rendah dan melakukan snap ke rate dominan. Bandingkan kolom sampel saat menilai hitch langka; rata-rata bagus masih bisa disertai event frame hilang, perpindahan sumber, atau fallback.
+
+Arus baterai adalah sampel sensor dengan tanda/skala mengikuti adapter driver. Angka itu bukan pengukuran energi sepanjang sesi. Bukti peningkatan baterai/efisiensi membutuhkan durasi terdefinisi, workload sebanding, dan pengukuran yang sesuai di luar satu kartu telemetri.

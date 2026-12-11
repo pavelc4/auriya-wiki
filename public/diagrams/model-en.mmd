@@ -1,0 +1,18 @@
+flowchart TD
+  accTitle: Data ownership and serialization boundaries
+  accDescr: Kotlin models and Rust config share TOML files; runtime events and shared state form a StatsSnapshot serialized to JSON and parsed by Kotlin. App preferences and saved recordings have separate ownership.
+  kt["Kotlin Settings / GameProfile + TomlParser"] <-->|"Read / serialize"| files[("Installed TOML files")]
+  files -->|"serde load"| rs["Rust Settings / GameList / blacklist"]
+  rs -->|"Arc snapshot"| engine["Daemon / policy / controllers"]
+  ipc["IPC game mutation"] -->|"Arc::make_mut"| rs
+  rs -->|"GameList::save: temporary file + rename"| files
+  events["ProcessEvent / DaemonEvent / watch updates"] --> engine
+  engine -->|"Published fields"| state["CurrentState / DaemonContext"]
+  engine -->|"Previous applied/requested values"| last["LastState / adapter caches"]
+  state --> snap["StatsSnapshot"]
+  frame["FAS frame history / FPS fallback"] --> snap
+  hub["TelemetryHub / battery / system reads"] --> snap
+  snap -->|"ApiResponse + JSON newline"| parse["Kotlin StatsParser / Stats models"]
+  parse --> ui["Compose / HUD / recorder"]
+  prefs[("App preferences / auto-record flags")] --> ui
+  ui -->|"Sampled summaries"| store[("benchmark_sessions.json / CSV export")]

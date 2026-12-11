@@ -1,7 +1,6 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLlmsTxt from 'starlight-llms-txt';
-import mermaid from 'astro-mermaid';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
@@ -10,7 +9,6 @@ export default defineConfig({
     plugins: [tailwindcss()],
   },
   integrations: [
-    mermaid({ enableLog: false }),
     starlight({
       title: 'Auriya',
       favicon: '/kurukuru.gif',
@@ -133,11 +131,22 @@ export default defineConfig({
             function initEnhancements() {
               enhanceTables();
               labelSearch();
-              document.querySelectorAll('pre.mermaid').forEach((diagram) => {
-                diagram.tabIndex = 0;
-                diagram.setAttribute('role', 'region');
-                diagram.setAttribute('aria-label', document.documentElement.lang === 'id' ? 'Diagram arsitektur, geser untuk melihat seluruh diagram' : 'Architecture diagram, scroll to view the full diagram');
-              });
+              for (const figure of document.querySelectorAll('.architecture-diagram')) {
+                if (figure.querySelector('.diagram-size-toggle')) continue;
+                const isId = document.documentElement.lang === 'id';
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'diagram-size-toggle';
+                button.textContent = isId ? 'Perbesar diagram' : 'Enlarge diagram';
+                button.setAttribute('aria-pressed', 'false');
+                button.addEventListener('click', () => {
+                  const expanded = figure.classList.toggle('diagram-expanded');
+                  button.setAttribute('aria-pressed', String(expanded));
+                  button.textContent = expanded ? (isId ? 'Sesuaikan lebar' : 'Fit to width') : (isId ? 'Perbesar diagram' : 'Enlarge diagram');
+                  figure.scrollLeft = 0;
+                });
+                figure.prepend(button);
+              }
             }
 
             if (document.readyState === 'loading') {

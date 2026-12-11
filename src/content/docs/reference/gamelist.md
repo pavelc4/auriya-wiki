@@ -54,6 +54,48 @@ Unknown update tokens and values that fail optional parsing are ignored. The Rus
 
 `GameList::save` serializes the list into `gamelist.toml.tmp`, then renames it over the destination. Saving replaces comments and unknown fields. An error saving after an in-memory mutation can leave memory and disk different until a later reload or save.
 
-A missing game-list file loads as empty. A malformed file returns an error at startup; failed watcher reloads retain the previously published list. The watcher tries loading up to three times with two-second gaps. Hand-written duplicate packages parse, the first match supplies the profile, and removal deletes all matching entries.
+A missing game-list file loads as empty. `GameList::load` returns an error for a malformed file, but the startup `load_all_from` wrapper logs that error and recovers with an empty list. Failed watcher reloads retain the previously published list, trying up to three times with two-second gaps. Hand-written duplicate packages parse, the first match supplies the profile, and removal deletes all matching entries.
 
 Sources: `src/core/config/gamelist.rs`, `src/daemon/context/gamelist.rs`, `src/daemon/ipc/commands.rs`, `src/daemon/pipeline/apply.rs`, and `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
+
+## Complete single-game example
+
+This example names an illustrative package and uses only schema fields. Choose a governor and refresh rate supported by the actual device before applying it:
+
+```toml
+[[game]]
+package = "com.example.game"
+cpu_governor = "schedutil"
+enable_dnd = true
+target_fps = 60
+refresh_rate = 60
+mode = "performance"
+wifi_lock = true
+statusbar_lock = false
+touch_boost = true
+power_hal = true
+silence_vibrator = false
+freeze_rotation = false
+```
+
+`thermal_preset` is intentionally omitted because its support and value mapping depend on the ROM. Omission leaves the game without that explicit preset. Target FPS affects controller calculations; refresh rate requests a display mode. The game still needs its own render cap/settings and sufficient hardware headroom.
+
+## Following a field into application
+
+| Field group | Consumer and effect |
+| --- | --- |
+| Package and mode | Whitelist lookup, policy decision, game entry, baseline profile |
+| Governor and target | Profile CPU helper and FAS controller |
+| Refresh rate | Supported mode selection, queued display override, restore on exit |
+| DnD | Global and per-game switches combined before the notification request |
+| Wi-Fi/status bar/touch/power | Session actuator commands when enabled and supported |
+| Vibration/rotation | Optional silence and orientation requests |
+| Thermal preset | Vendor `sconfig` application under global thermal control |
+
+File persistence and hardware application are separate. A save can succeed while a later actuator fails. Conversely, a failed disk save after an in-memory IPC mutation can leave the running daemon using an update that will disappear after reload. Inspect both `list-games`/the file and relevant device readbacks.
+
+## Integer and rewrite limits
+
+Rust's custom scalar FPS deserializer casts an `i64` or `u64` to `u32`; it does not reject every out-of-range scalar before narrowing. Arrays deserialize as `u32` elements. Use positive, realistic targets instead of treating successful TOML parsing as complete semantic validation. Empty arrays and zero targets are not useful supported tuning choices.
+
+App editing rewrites the entire modeled list. Unknown fields, comments, and unsupported FPS array values can be lost even when changing a different game. Keep a copy before mixing manual extensions with manager saves. Runtime target-array sorting/deduplication does not change the serialized file by itself.

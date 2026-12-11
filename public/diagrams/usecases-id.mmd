@@ -1,0 +1,15 @@
+flowchart TD
+  accTitle: Tindakan pengguna dan jalur eksekusinya
+  accDescr: Instalasi mencapai root manager dan service boot. Perintah runtime menuju socket, penulisan konfigurasi menuju watcher, dan statistik kembali ke UI serta rekaman. Deteksi game otomatis berjalan terpisah dari UI.
+  user["Pengguna"] --> install["Pasang modul / reboot"]
+  install --> service["Root manager / service.sh"]
+  service --> daemon["Daemon root"]
+  user --> app["UI manajer / CLI terminal"]
+  app -->|"Perintah runtime"| ipc["Handler socket Unix"]
+  ipc --> daemon
+  app -->|"Simpan konfigurasi"| files[("File TOML")]
+  files -->|"Reload watcher"| daemon
+  android["Event foreground Android"] -->|"Kebijakan game otomatis"| daemon
+  daemon -->|"Aksi profil dan game"| device["Layanan Android / node kernel"]
+  daemon -->|"Statistik JSON"| live["UI / HUD / perekam"]
+  live -->|"Rekaman berbasis sampel"| saved[("Penyimpanan aplikasi / ekspor CSV")]

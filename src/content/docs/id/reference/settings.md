@@ -113,3 +113,24 @@ Mengubah `fas.enabled` tidak membuat controller yang belum ada. Lakukan restart 
 Kunci yang tidak dikenal diabaikan. Model Kotlin dan parser ada di `android/app/src/main/kotlin/dev/auriya/shared/`. Konstruktor `FasConfig` Kotlin saat ini masih memakai default polling 300 ms, sedangkan nilai awal parser, default Rust, dan template memakai 100 ms. Nilai cadangan saat polling dan CV salah format juga berbeda. Pertahankan nilai valid yang ditulis secara eksplisit dan jangan menganggap semua konstruktor atau jalur pemulihan sama dengan template.
 
 Sumber: `src/core/config/settings.rs`, `src/core/fas/tuning.rs`, `src/daemon/pipeline/fas.rs`, `src/daemon/context/gamelist.rs`, dan `android/app/src/main/kotlin/dev/auriya/shared/config/TomlParser.kt`.
+
+## Perubahan settings menjadi keputusan
+
+`daemon.default_mode` dan mode aktif runtime bersama menyediakan keadaan profil default. Masuk game dapat memilih mode per game, lalu FAS lanjutan mengambil margin/ambang suhu dari profil aktif tersebut. `fas.default_mode` karena itu tidak terus menimpa tuning semua game. `fas.target_fps` dibaca tetapi tidak mengganti pemilihan target per game/display pada pipeline saat ini.
+
+Margin dikurangi: `adjusted_target = max(target + offset - margin, 1)`. Menaikkannya melonggarkan target proporsional untuk interval tetap. `cv_threshold` mengelompokkan interval lambat bervariasi rendah ke heuristik GPU dan variasi lebih tinggi ke CPU. `debounce_frames` bertambah per panggilan klasifikasi, bukan setiap event mentah diterima. Baca [perhitungan controller lengkap](/id/internals/profile-scheduler/) sebelum mengubahnya.
+
+Ambang suhu mengikuti sumber termal yang dipilih controller. Nilainya bukan target suhu baterai, bukti semua sensor mengukur tempat sama, atau izin melewati proteksi ROM. `thermal.enabled` mengatur penerapan preset vendor; kontrol ini terpisah dari perbandingan suhu FAS.
+
+## Pemeriksaan reload menurut konsumen
+
+| Perubahan | Verifikasi |
+| --- | --- |
+| Governor/mode default/timer | Periksa state/log setelah tick watcher; keadaan game bisa memilih profil lain |
+| Margin/CV/tuning termal | Periksa evaluasi FAS setelah reload live dan pemilihan mode aktif |
+| Interval polling | Restart agar stream dibuat ulang, lalu periksa interval pada log |
+| FAS diaktifkan setelah mati saat startup | Restart untuk membuat controller yang belum ada |
+| Filter log | Pakai `set-log` atau restart; reload file tidak memuat ulang tracing |
+| DnD default game baru dari IPC | Restart untuk memperbarui default tambah-game yang disalin saat startup |
+
+Skema tidak menolak semua mode tidak dikenal, nilai semantik di luar rentang, atau key salah ketik. `config validate` memeriksa parser yang diimplementasikan, dan log runtime menunjukkan fallback. Pertahankan bagian lengkap ketika edit manual karena default serde untuk bagian hilang berbeda dari field wajib di bagian yang sudah ditulis.

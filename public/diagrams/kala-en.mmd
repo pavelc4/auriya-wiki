@@ -1,0 +1,21 @@
+flowchart TD
+  accTitle: Graphics submission to Kala, FPS, and FAS
+  accDescr: A target libgui call triggers an entry uprobe. Kernel records cross a ring buffer into the userspace buffer tracker, then durations go to independent FPS and FAS subscribers. FAS selects a discrete action, while telemetry serializes frame statistics.
+  pid["Policy selects eligible game PIDs"] --> cmd["Attach / Detach command + oneshot reply"]
+  cmd --> worker["auriya-ebpf worker owns FrameProbe"]
+  worker --> attach["Resolve libgui symbol / load / attach uprobe"]
+  game["Game calls hooked libgui entry"] --> probe["Kernel emit: buffer identity + timestamp"]
+  attach -.-> probe
+  probe --> ring["BPF ring buffer"]
+  ring --> tracker["Userspace tracker: interval for reused buffer"]
+  tracker --> recv["recv_with_deadline: PID + Duration"]
+  recv --> bus["Auriya broadcast: Duration only, capacity 4096"]
+  bus --> meter["FpsMeter cursor: recent interval window"]
+  bus --> fas["FrameSource cursor: FrameBuffer histories"]
+  meter --> fallback["Stale eBPF: SurfaceFlinger / sysfs fallback"]
+  fas --> controller["Warmup / target / thermal / proportional decision"]
+  controller --> action["BoostCpu / BoostGpu / BoostBalanced / Maintain / Reduce"]
+  action --> platform["Profile helpers / CPU / GPU adapters"]
+  fas --> stats["Frame statistics for JSON telemetry"]
+  meter --> stats
+  fallback --> stats

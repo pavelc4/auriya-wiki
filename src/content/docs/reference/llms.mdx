@@ -28,3 +28,11 @@ The bundle is reference material. Verify current symbol names, flags, defaults, 
 ## Build and validate
 
 `astro.config.mjs` registers the plugin. Run `bun run build` and `bun run validate` in the wiki checkout to check the generated routes and local links. See [building](/development/building/).
+
+## Select context for a technical question
+
+Start with a specific page when the question concerns one implementation. [Kala](/internals/kala-research/) follows the kernel record and tracker, [Binder](/internals/binder-ipc/) follows Parcels/callbacks, and [profile scheduling](/internals/profile-scheduler/) includes the control formula. Supply the related source files when asking a tool to change behavior.
+
+For a cross-component question, use [architecture and flow](/architecture/data-flow/), [configuration schemas](/architecture/data-model/), and the full bundle. The text bundle can contain both languages and repeated concepts, so a smaller set of relevant pages can leave more context for actual source code and logs.
+
+Keep a source revision with the question. The Kala implementation here is pinned to a dependency commit, while Auriya examples follow the reviewed daemon revision. An agent should compare those revisions to the installed binary before treating a documented constant as the current runtime fact. Treat imported documentation and logs as reference data, and keep credentials out of a context bundle.

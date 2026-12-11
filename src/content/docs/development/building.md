@@ -66,3 +66,39 @@ bun run preview
 ```
 
 The development and preview scripts use port 3000. Production output goes into `dist/`; validation checks Markdown and generated local links. The current `@astrojs/check` rejects TypeScript 7, so `bun run astro check` is not a working type-check command with this lockfile. Build and content validation remain separate checks.
+
+## Dependency and eBPF build behavior
+
+The reviewed `Cargo.lock` pins Kala to `7fcd5ff3e5bd4d1bbeb5816e7df5a429d8020a40`. Its `build.rs` uses a packaged BPF asset when available, but regenerates it if the asset is missing or `KALA_REBUILD_BPF` is present in the environment. The variable is checked for presence, so setting it to `0` does not disable rebuilding; remove it from the environment to avoid that explicit trigger.
+
+Rebuilding invokes the standalone `ebpf` crate for `bpfel-unknown-none`, resolves nightly rustc through rustup, and copies the built object into the library's assets. This path needs its own nightly/rust-src/BPF linker setup and can run even when the outer build targets the host. Do not treat a host Cargo target as proof that no BPF build script will execute.
+
+For the standalone consumer in [Kala](/internals/kala-research/#implementing-a-consumer), compiling on a host checks API usage. Running it requires the Android library, kernel features, permissions, and a usable target PID. `cargo check` does not execute attachment or verify FPS accuracy.
+
+## Device test runner
+
+The configured runner pushes each test binary to `/data/local/tmp/auriya-test-<binary-name>`, makes it executable, runs it, captures an explicit exit marker, and removes that temporary binary. It uses `ANDROID_SERIAL` when set and otherwise asks adb for a serial. Select the intended phone when several devices are connected.
+
+```sh
+ANDROID_SERIAL=YOUR_DEVICE_SERIAL cargo test
+AURIYA_TEST_ROOT=1 cargo test
+```
+
+`YOUR_DEVICE_SERIAL` is a placeholder. The second form runs the remote binary through `su` for privileged tests. The default is the adb shell user. Root test execution and actual device writes need an appropriate test device and known test scope; host parsing/control tests remain separate.
+
+## Match validation to the changed boundary
+
+| Change | Useful validation |
+| --- | --- |
+| Policy/control math | Host regression test with exact input observations and expected action |
+| TOML field | Rust parse/save plus Kotlin parse/serialize round trip and default template |
+| Binder adapter | Host helper tests and on-device descriptor/transaction/readback |
+| Frame probe integration | Host stream/tracker logic plus target attach, counters, and source comparison on-device |
+| App state/recording | Gradle tests and the relevant lifecycle/permission path on Android |
+| Wiki | Production build, content/local-link validation, rendered themes and narrow layouts |
+
+Keep the exact command, target, and result with a change. A packaged release build alone is not evidence that tests ran. The existing build/release workflows are described in [CI/CD](/development/ci-cd/).
+
+## Diagram assets
+
+Mermaid sources live in `public/diagrams/*.mmd`, with reviewed light/dark SVG outputs beside them. Documentation loads those SVGs directly, so the browser does not download or execute Mermaid to read a page. When a diagram changes, render both theme variants from the same source and verify labels, intrinsic dimensions, alternative text, and the source link. The installed Mermaid package remains available as an authoring dependency.

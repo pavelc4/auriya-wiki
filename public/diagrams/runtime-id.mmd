@@ -1,0 +1,8 @@
+flowchart TB
+    accTitle: Tanggung jawab runtime Auriya
+    accDescr: Manajer dan CLI memakai socket Unix serta konteks bersama. Event Android memicu engine kebijakan, dan adapter mengamati serta mengontrol sistem operasi.
+    clients["Manajer dan auriyactl"] -->|"permintaan / balasan"| ipc["Socket Unix dan konteks bersama"]
+    events["Event Android dan file"] --> engine["Event loop dan kebijakan"]
+    ipc --- engine
+    engine --> adapters["FAS dan worker perangkat"]
+    adapters --> os["Binder dan antarmuka kernel"]

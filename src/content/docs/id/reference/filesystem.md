@@ -39,3 +39,21 @@ Baca [debugging](/id/development/debugging/) sebelum restart, mengosongkan log, 
 Jika direktori biner KernelSU/APatch tersedia, instalasi dan startup membuat symlink Auriya di `/data/adb/ksu/bin/` serta `/data/adb/ap/bin/`. Payload sementara di `libs/` dihapus setelah pemasangan; folder tersebut tidak menyimpan salinan biner atau APK kedua secara permanen.
 
 Sumber: `src/common/constants.rs`, `src/core/config/path.rs`, `src/cli/commands/restart.rs`, serta skrip `module/`.
+
+## Keadaan dengan masa hidup terpisah
+
+| Lokasi | Pemilik dan masa hidup |
+| --- | --- |
+| `/data/adb/.config/auriya/thermal_default` | Nilai pemulihan termal vendor, dipertahankan antar-restart daemon |
+| `filesDir/benchmark_sessions.json` aplikasi | Rekaman sesi sampel privat milik `BenchmarkRepository` |
+| Preferensi/cache aplikasi | Tema/HUD/auto-record/update/Discord, terpisah dari TOML daemon |
+| `/sdcard/Download/auriya/` | CSV benchmark yang diekspor |
+| `/sdcard/Download/AuriyaLogs.tar.gz` | Ekspor diagnostik manajer |
+| `/data/local/tmp/auriya-ota.zip` | Paket pemasangan OTA sementara |
+| `/data/local/tmp/auriya-ota.status` dan `auriya-ota.log` | Hasil serta output installer terpisah |
+
+`filesDir` adalah direktori privat aplikasi Android; jalurnya berbeda antara instalasi release/debug dan pengguna Android. Gunakan ekspor aplikasi untuk salinan portabel. Memasang APK saja tidak membuat payload `system/bin` modul native.
+
+Socket dan map kernel bersifat sementara. Keberadaan file lock instance bukan lock itu sendiri; lock yang dipegang proses mencegah instance kedua. Marker alive/signal adalah bukti diagnostik startup, bukan protokol kesiapan klien. File konfigurasi `.tmp` merupakan bagian write/rename dan bukan profil aktif tambahan.
+
+Untuk backup, salin tiga TOML yang dimaksud dan pertahankan `thermal_default` saat menyelidiki pemulihan stock. Ekspor sesi aplikasi serta diagnostik secara terpisah. Log, dump, preferensi, dan kredensial memiliki kebutuhan pembagian berbeda; salinan seluruh direktori aplikasi tidak setara dengan ekspor diagnostik yang diperiksa.

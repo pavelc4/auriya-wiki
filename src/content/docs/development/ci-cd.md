@@ -5,6 +5,12 @@ description: "Build jobs, module artifacts, release publication, and workflow si
 
 ## Workflows and jobs
 
+<figure class="architecture-diagram" tabindex="0" role="region" aria-label="Build workflow jobs and artifact transport">
+  <img class="diagram-light" src="/diagrams/ci-build-en-light.svg" width="452" height="1095" alt="Manual setup precedes parallel Rust and Android jobs. Their artifacts feed packaging, then the module ZIP and checksum feed optional completion or failure notifications." />
+  <img class="diagram-dark" src="/diagrams/ci-build-en-dark.svg" width="452" height="1095" alt="Manual setup precedes parallel Rust and Android jobs. Their artifacts feed packaging, then the module ZIP and checksum feed optional completion or failure notifications." />
+  <figcaption>Build dependencies and the files passed between jobs. <a href="/diagrams/ci-build-en-light.svg">Open full diagram</a>. <a href="/diagrams/ci-build-en.mmd">Mermaid source</a>.</figcaption>
+</figure>
+
 | File | Trigger | Permission |
 | --- | --- | --- |
 | `.github/workflows/build.yml` | Manual `workflow_dispatch` | `contents: read` |
@@ -47,9 +53,15 @@ Version comes from `Cargo.toml`, the short SHA from Git, and module `versionCode
 
 ## Release publication
 
+<figure class="architecture-diagram" tabindex="0" role="region" aria-label="Release preparation and publication">
+  <img class="diagram-light" src="/diagrams/ci-release-en-light.svg" width="424" height="1922" alt="Manual releases publish a version commit and tag before tagged builds. Successful packaging permits release upload, then update.json is committed and pushed. A failed package skips release publication." />
+  <img class="diagram-dark" src="/diagrams/ci-release-en-dark.svg" width="424" height="1922" alt="Manual releases publish a version commit and tag before tagged builds. Successful packaging permits release upload, then update.json is committed and pushed. A failed package skips release publication." />
+  <figcaption>Repository changes and artifact publication have distinct stages. <a href="/diagrams/ci-release-en-light.svg">Open full diagram</a>. <a href="/diagrams/ci-release-en.mmd">Mermaid source</a>.</figcaption>
+</figure>
+
 Manual release setup removes an optional leading `v`, adds `.0` to a two-component version, updates `Cargo.toml` and `Cargo.lock`, commits, tags, and pushes. Tag-triggered setup uses the supplied tag. Downstream release jobs check out the resolved tag.
 
-The final release job uses `softprops/action-gh-release@v3` with generated release notes and uploads the ZIP, archive checksum, and standalone APK. It then checks out `main`, rewrites `update.json`, commits when changed, and pushes. The changelog URL points to the latest GitHub release. The workflow does not extract notes from a local `CHANGELOG.md`.
+The final release job uses `softprops/action-gh-release@v3` with generated release notes and requests upload of the ZIP, archive checksum, and standalone APK. It then checks out `main`, rewrites `update.json`, commits when changed, and pushes. The changelog URL points to the latest GitHub release. The workflow does not extract notes from a local `CHANGELOG.md`.
 
 These are publishing actions performed by the workflow. Running a local documentation build does not invoke them.
 
@@ -60,3 +72,35 @@ These are publishing actions performed by the workflow. Running a local document
 `module.yaml` declares API 33 minimum, `arm64-v8a`, tags `system`, `daemon`, and `utility`, and asset pattern `auriya-*-release.zip`. The native API 26 compilation flag does not change that installation requirement.
 
 Sources: both workflow files, `.github/actions/setup-tools/action.yml`, `.github/actions/package-module/action.yml`, `.github/actions/telegram-notify/action.yml`, `Cargo.toml`, `android/app/build.gradle.kts`, and `module.yaml`.
+
+## Job dependencies and artifact transport
+
+```text
+Build:   setup -> {rust-binary, android-apk} -> package -> notify
+Release: setup -> {rust-binary, android-apk} -> package -> release
+```
+
+Each job has its own checkout and filesystem. Setup completing first does not preserve its installed files or Git credential helper into another job; those jobs repeat the tool-setup action. The dependency edge passes status and declared outputs, while `upload-artifact`/`download-artifact` carry files.
+
+The Rust artifact includes `auriya*` release files, including the CLI and individual checksum files. The package job downloads it into the expected target directory. The APK artifact is downloaded into the working directory, so the package action searches for exact `app-arm64-v8a-release.apk`, then an arm64 APK wildcard, then an APK under an `app` path. It copies the first match into the ZIP staging area and also creates a standalone copy in that job.
+
+The uploaded `auriya-module` artifact currently includes only `build/release/*.zip` and `*.sha256`. The later release job downloads that artifact but requests `build/release/auriya-app.apk` too. The standalone APK is not carried by that artifact glob. Its existence in the package job does not guarantee it exists in the release job; inspect release upload output when expecting a standalone APK asset. The module ZIP can still contain the APK staged inside it.
+
+## Package generation in order
+
+1. Copy `module/*` to staging, seed `config/` from `toml/*.toml`, and try fallback template locations when copying fails.
+2. Locate/copy the manager APK and require the native daemon. Missing CLI or APK prints a warning.
+3. Generate checksums from the staged native binaries.
+4. Read version, short SHA, and commit count; update only the staged `module.prop` metadata.
+5. Remove staging placeholders, compress with Deflate through 7-Zip, and write an archive checksum.
+6. Publish filenames/version/size outputs and an Actions summary, then upload selected artifacts.
+
+Most packaging shell commands run under `set -e`, but selected copy operations explicitly ignore errors. A green package job therefore needs its warnings and content inspected when diagnosing missing optional files. The archive checksum verifies that archive, while binary checksums serve the installer.
+
+## Validation and publication limits
+
+The reviewed workflows do not run `cargo test`, Clippy, formatting checks, or Gradle tests as separate gates. They compile/package and publish according to the jobs shown. Report source/test verification separately from a green workflow run.
+
+Manual release preparation changes version files, creates a commit/tag, and publishes them before downstream compilation. A later build failure does not roll those repository effects back. A tag-triggered release follows that tag instead. The final `update.json` commit is another publication step, separate from uploading a GitHub release.
+
+Telegram notification is also an external action. Its success depends on configured credentials and returned API results, and absence of a start-message ID suppresses completion/failure notification paths. None of these publication/notification operations is part of a local wiki build.

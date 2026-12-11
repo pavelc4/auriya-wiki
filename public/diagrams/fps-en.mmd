@@ -1,0 +1,13 @@
+flowchart TD
+  accTitle: FPS source selection
+  accDescr: The meter prefers recent Kala durations, then a fresh SurfaceFlinger callback, then a sysfs reading. Each successful source is clamped to the display limit. Missing sources return no reading.
+  read["FpsMeter::read"] --> ebpf{"Valid Kala durations\nfresh within 750 ms?"}
+  ebpf -->|"Yes"| mean["FPS = count / total duration\nlatest 30 durations"]
+  ebpf -->|"No"| sf{"SurfaceFlinger callback\nfresh within 1 second?"}
+  sf -->|"Yes"| aggregate["Aggregate callback FPS"]
+  sf -->|"No"| sysfs{"Usable sysfs reading?"}
+  sysfs -->|"Yes"| vendor["Vendor FPS value"]
+  sysfs -->|"No"| missing["No FPS reading"]
+  mean --> clamp["Clamp to known display limit\nreturn FPS + source"]
+  aggregate --> clamp
+  vendor --> clamp
