@@ -1,0 +1,80 @@
+---
+import Search from 'virtual:starlight/components/Search';
+import SiteTitle from 'virtual:starlight/components/SiteTitle';
+import { Icon } from '@astrojs/starlight/components';
+import LanguageSelect from './LanguageSelect.astro';
+import ThemeSelect from './ThemeSelect.astro';
+
+const { sidebar, locale } = Astro.locals.starlightRoute;
+const isId = locale === 'id';
+---
+
+<div class="site-header mx-auto flex h-full max-w-[92rem] items-center gap-3 nav:gap-6">
+  <div class="site-brand min-w-0 shrink-0"><SiteTitle /></div>
+  <div class="header-search"><Search /></div>
+  <nav class="desktop-preferences hidden shrink-0 items-center gap-2 nav:flex" aria-label={isId ? 'Preferensi situs' : 'Site preferences'}>
+    <ThemeSelect />
+    <LanguageSelect />
+  </nav>
+  <details class="mobile-nav shrink-0 nav:hidden" data-dropdown>
+    <summary aria-label={isId ? 'Menu navigasi' : 'Navigation menu'}>
+      <Icon name="bars" size="1.25rem" class="menu-open-icon" />
+      <Icon name="close" size="1.25rem" class="menu-close-icon" />
+      <span>Menu</span>
+    </summary>
+    <div class="mobile-nav-panel">
+      <div class="mobile-site-preferences"><ThemeSelect /><LanguageSelect /></div>
+      <nav aria-label={isId ? 'Dokumentasi' : 'Documentation'}>
+        <a class="mobile-home-link" href={isId ? '/id/' : '/'}>{isId ? 'Beranda' : 'Home'}</a>
+        {sidebar.map(entry => entry.type === 'group' ? (
+          <details class="mobile-nav-group" open={entry.entries.some(item => item.type === 'link' && item.isCurrent)}>
+            <summary>{entry.label}<Icon name="down-caret" size="1rem" /></summary>
+            <ul>
+              {entry.entries.map(item => item.type === 'link' && (
+                <li><a href={item.href} aria-current={item.isCurrent ? 'page' : undefined}>{item.label}</a></li>
+              ))}
+            </ul>
+          </details>
+        ) : (
+          <a href={entry.href} aria-current={entry.isCurrent ? 'page' : undefined}>{entry.label}</a>
+        ))}
+      </nav>
+    </div>
+  </details>
+</div>
+
+<script>
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.mobile-nav')) {
+    menu.addEventListener('toggle', () => {
+      document.querySelector<HTMLElement>('.main-frame')?.toggleAttribute('inert', menu.open);
+    });
+  }
+  document.addEventListener('click', (event) => {
+    if (!(event.target instanceof Node)) return;
+    for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-dropdown][open]')) {
+      if (!menu.contains(event.target)) menu.open = false;
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') {
+      const menu = document.querySelector<HTMLDetailsElement>('.mobile-nav[open]');
+      const controls = [...(menu?.querySelectorAll<HTMLElement>('summary, a[href], button') ?? [])]
+        .filter(control => control.checkVisibility());
+      const edge = event.shiftKey ? controls[0] : controls.at(-1);
+      if (edge && document.activeElement === edge) {
+        event.preventDefault();
+        (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+      }
+    }
+    if (event.key !== 'Escape') return;
+    const menus = [...document.querySelectorAll<HTMLDetailsElement>('[data-dropdown][open]')];
+    const menu = menus.at(-1);
+    if (!menu) return;
+    menu.open = false;
+    menu.querySelector<HTMLElement>('summary')?.focus();
+  });
+  const desktop = matchMedia('(min-width: 64rem)');
+  desktop.addEventListener('change', () => {
+    document.querySelectorAll<HTMLDetailsElement>('[data-dropdown]').forEach(menu => { menu.open = false; });
+  });
+</script>

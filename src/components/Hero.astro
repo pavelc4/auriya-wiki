@@ -1,6 +1,7 @@
 ---
 import { Image } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
+import mascotPoster from '../assets/kurukuru-still.webp';
 import DraftContentNotice from '@astrojs/starlight/components/DraftContentNotice.astro';
 import { LinkButton } from '@astrojs/starlight/components';
 
@@ -22,7 +23,7 @@ const imageAttrs = {
 	decoding: 'async' as const,
 	fetchpriority: 'high' as const,
 	width: 320,
-	height: 320,
+	height: 270,
 	alt: image?.alt || 'Kurukuru Mascot',
 };
 
@@ -41,9 +42,14 @@ if (image) {
 }
 ---
 
-<div class="hero">
+<div class="hero grid items-center gap-6 py-8 text-center min-[48rem]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] min-[48rem]:gap-10 min-[48rem]:py-14 min-[48rem]:text-start">
 	{
-		darkImage && (
+		darkImage?.format === 'gif' ? (
+			<picture class="hero-mascot">
+				<source media="(prefers-reduced-motion: reduce)" srcset={mascotPoster.src} />
+				<img src={darkImage.src} {...imageAttrs} />
+			</picture>
+		) : darkImage && (
 			<Image
 				src={darkImage}
 				{...imageAttrs}
@@ -53,28 +59,18 @@ if (image) {
 	}
 	{lightImage && <Image src={lightImage} {...imageAttrs} class="dark:sl-hidden" />}
 	{rawHtml && <div class="hero-html sl-flex" set:html={rawHtml} />}
-	<div class="sl-flex stack">
-		<div class="sl-flex copy">
+	<div class="stack flex min-w-0 flex-col items-center gap-5 min-[48rem]:items-start">
+		<div class="copy flex min-w-0 flex-col gap-2">
 			<h1 id="_top" data-page-title set:html={title} />
 			{data.draft && <DraftContentNotice />}
 			{tagline && <div class="tagline" set:html={tagline} />}
-
-			{
-				!is404 && (
-					<p class="hero-note-inline">
-						{isId
-							? 'Auriya adalah proyek eksperimen untuk perangkat root. Dukungan fitur bergantung pada kernel dan ROM perangkat.'
-							: 'Auriya is an experimental project for rooted devices. Feature support depends on the device kernel and ROM.'}
-					</p>
-				)
-			}
 		</div>
 		{
 			actions.length > 0 ? (
-				<div class="sl-flex actions">
+				<div class="actions grid w-full grid-cols-2 gap-3 min-[30rem]:w-fit min-[70rem]:flex min-[70rem]:items-center">
 					{actions.map(
 						({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
-							<LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
+							<LinkButton {href} {variant} icon={icon?.name} class:list={[className, { 'col-span-2 min-[70rem]:col-auto': variant === 'minimal' }]} {...attrs}>
 								{text}
 								{icon?.html && <Fragment set:html={icon.html} />}
 							</LinkButton>
@@ -82,93 +78,23 @@ if (image) {
 					)}
 				</div>
 			) : is404 ? (
-				<div class="sl-flex actions">
+				<div class="actions flex justify-center min-[48rem]:justify-start">
 					<LinkButton href={isId ? '/id/' : '/'} variant="primary" icon="right-arrow">
 						{isId ? 'Kembali ke Beranda' : 'Back to Home'}
 					</LinkButton>
 				</div>
 			) : null
 		}
+		{
+			!is404 && (
+				<aside class="hero-note-inline">
+					<p class="hero-note-content">
+						{isId
+							? 'Proyek eksperimen pribadi untuk Android root. Dukungan fitur bergantung pada kernel dan ROM perangkat.'
+							: 'A personal experiment for rooted Android. Feature support depends on your device’s kernel and ROM.'}
+					</p>
+				</aside>
+			)
+		}
 	</div>
 </div>
-
-<style>
-	@layer starlight.core {
-		.hero {
-			display: grid;
-			grid-template-columns: 100%;
-			align-items: center;
-			gap: 1rem;
-			padding-bottom: 1rem;
-		}
-
-		.hero > img,
-		.hero > .hero-html {
-			object-fit: contain;
-			width: min(70%, 20rem);
-			height: auto;
-			margin-inline: auto;
-		}
-
-		.stack {
-			flex-direction: column;
-			gap: 0.75rem;
-			text-align: center;
-		}
-
-		.copy {
-			flex-direction: column;
-			gap: 0.25rem;
-			align-items: center;
-		}
-
-		.copy > * {
-			max-width: 50ch;
-		}
-
-		.hero-title {
-			font-size: var(--sl-text-h1);
-			line-height: var(--sl-line-height-headings);
-			font-weight: 800;
-			color: var(--sl-color-white);
-		}
-
-		.tagline {
-			font-size: var(--sl-text-body-lg);
-			line-height: var(--sl-line-height);
-			color: var(--sl-color-gray-2);
-		}
-
-		.actions {
-			gap: 1rem 1.25rem;
-			flex-wrap: wrap;
-			justify-content: center;
-		}
-
-		@media (min-width: 50rem) {
-			.hero {
-				grid-template-columns: 7fr 4fr;
-				gap: clamp(2.5rem, calc(2.5rem + 2vw), 4rem);
-				padding-block: clamp(2.5rem, calc(2.5rem + 2vw), 4rem);
-			}
-
-			.hero > img,
-			.hero > .hero-html {
-				order: 2;
-				width: min(100%, 25rem);
-			}
-
-			.stack {
-				text-align: start;
-			}
-
-			.copy {
-				align-items: flex-start;
-			}
-
-			.actions {
-				justify-content: flex-start;
-			}
-		}
-	}
-</style>

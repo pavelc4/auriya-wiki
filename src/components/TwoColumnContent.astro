@@ -1,0 +1,12 @@
+---
+const { toc } = Astro.locals.starlightRoute;
+---
+
+<div class:list={['docs-layout grid min-w-0', { 'wide:grid-cols-[minmax(0,1fr)_16rem]': Boolean(toc) }]}>
+  {toc && (
+    <aside class="right-sidebar-container min-w-0 wide:order-2 print:hidden">
+      <div class="right-sidebar"><slot name="right-sidebar" /></div>
+    </aside>
+  )}
+  <div class="main-pane min-w-0 w-full"><slot /></div>
+</div>

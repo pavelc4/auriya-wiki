@@ -1,0 +1,25 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+
+const isId = Astro.locals.starlightRoute.locale === 'id';
+const pagePath = Astro.url.pathname.replace(/^\/id(?=\/|$)/, '') || '/';
+const pathname = /^\/404(?:\.html)?\/?$/.test(pagePath) ? '/' : pagePath;
+---
+
+<auriya-language-select>
+  <details class="site-dropdown" data-dropdown>
+    <summary aria-label={isId ? 'Pilih bahasa' : 'Choose language'}>
+      <Icon name="translate" size="1.1rem" />
+      <span>{isId ? 'Indonesia' : 'English'}</span>
+      <Icon name="down-caret" size="0.9rem" />
+    </summary>
+    <div class="dropdown-panel">
+      <a href={pathname} lang="en" hreflang="en" aria-current={!isId ? 'true' : undefined}>
+        <span>English</span><span aria-hidden="true">{!isId ? '✓' : ''}</span>
+      </a>
+      <a href={`/id${pathname}`} lang="id" hreflang="id" aria-current={isId ? 'true' : undefined}>
+        <span>Bahasa Indonesia</span><span aria-hidden="true">{isId ? '✓' : ''}</span>
+      </a>
+    </div>
+  </details>
+</auriya-language-select>

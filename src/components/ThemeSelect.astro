@@ -1,0 +1,55 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+const isId = Astro.locals.starlightRoute.locale === 'id';
+const choices = [
+  { value: 'light', label: isId ? 'Terang' : 'Light', icon: 'sun' },
+  { value: 'dark', label: isId ? 'Gelap' : 'Dark', icon: 'moon' },
+  { value: 'auto', label: isId ? 'Ikuti sistem' : 'System', icon: 'laptop' },
+] as const;
+---
+
+<auriya-theme-select hidden>
+  <details class="site-dropdown" data-dropdown>
+    <summary aria-label={isId ? 'Pilih tema' : 'Choose theme'}>
+      <Icon name="sun" size="1.1rem" class="theme-light-icon" />
+      <Icon name="moon" size="1.1rem" class="theme-dark-icon" />
+      <span>{isId ? 'Tema' : 'Theme'}</span>
+      <Icon name="down-caret" size="0.9rem" />
+    </summary>
+    <div class="dropdown-panel">
+      {choices.map(({ value, label, icon }) => (
+        <button type="button" data-theme-value={value} aria-pressed="false">
+          <Icon name={icon} size="1.1rem" /><span>{label}</span>
+          <span class="choice-check" aria-hidden="true">✓</span>
+        </button>
+      ))}
+    </div>
+  </details>
+</auriya-theme-select>
+
+<script>
+  const preference = window.matchMedia('(prefers-color-scheme: dark)');
+  const savedTheme = () => {
+    const value = localStorage.getItem('starlight-theme');
+    return value === 'light' || value === 'dark' ? value : 'auto';
+  };
+  const applyTheme = (value: string) => {
+    document.documentElement.dataset.theme = value === 'auto' ? (preference.matches ? 'dark' : 'light') : value;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme-value]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.themeValue === value));
+    }
+  };
+  document.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-theme-value]') : null;
+    if (!button) return;
+    const value = button.dataset.themeValue!;
+    localStorage.setItem('starlight-theme', value === 'auto' ? '' : value);
+    applyTheme(value);
+    const menu = button.closest('details')!;
+    menu.open = false;
+    menu.querySelector<HTMLElement>('summary')?.focus();
+  });
+  preference.addEventListener('change', () => { if (savedTheme() === 'auto') applyTheme('auto'); });
+  applyTheme(savedTheme());
+  document.querySelectorAll<HTMLElement>('auriya-theme-select').forEach(picker => { picker.hidden = false; });
+</script>

@@ -1,45 +1,59 @@
 ---
-title: Auriya wiki
-description: Installation, configuration, architecture, and diagnostics for Auriya on rooted Android devices.
+title: Auriya
+description: Per-app performance profiles and system monitoring for rooted Android.
 template: splash
 hero:
-  tagline: Set up game profiles, read frame telemetry, and understand what the daemon changes on your device.
+  tagline: Yet another Android performance module
+  image:
+    file: ../../assets/kurukuru.gif
+    alt: Kurukuru, Auriya's purple-haired mascot in a navy outfit with her arms extended.
   actions:
-    - text: Install Auriya
-      link: /getting-started/installation/
+    - text: Download
+      link: https://github.com/pavelc4/auriya/releases
       variant: primary
-    - text: Read the architecture
-      link: /architecture/overview/
+    - text: Get started
+      link: /getting-started/requirements/
       variant: secondary
+    - text: GitHub repository
+      link: https://github.com/pavelc4/auriya
+      variant: minimal
 ---
 
-## Find the right page
+import { Card, CardGrid } from '@astrojs/starlight/components';
 
-<div class="doc-paths">
-  <div>
-    <h3>Set up your device</h3>
-    <p>Check the <a href="/getting-started/requirements/">Android 13 and arm64 requirements</a>, then follow <a href="/getting-started/first-run/">first run</a> and <a href="/getting-started/configuration/">configuration</a>.</p>
-  </div>
-  <div>
-    <h3>Configure a game</h3>
-    <p>Use the <a href="/reference/gamelist/">game-profile fields</a> and <a href="/getting-started/performance-tuning/">tuning guide</a> to choose a target FPS and display refresh rate.</p>
-  </div>
-  <div>
-    <h3>Follow the runtime</h3>
-    <p>Read <a href="/architecture/data-flow/">data flow</a> for events and worker threads, or <a href="/reference/stats-api/">telemetry</a> for the JSON fields clients consume.</p>
-  </div>
-  <div>
-    <h3>Investigate a problem</h3>
-    <p>Start with <a href="/development/debugging/">diagnostics</a>, then use the <a href="/reference/commands/">CLI reference</a> to inspect Binder, foreground detection, and hardware support.</p>
-  </div>
-</div>
+## Core features
 
-## What runs on the phone
-
-The root module starts the Rust daemon at boot. It tracks the foreground app, applies game profiles, and publishes telemetry through a Unix socket. Kala supplies frame events for FAS on supported kernels. The Compose manager owns configuration screens, the optional HUD, and session recordings.
-
-The source is on <a href="https://github.com/pavelc4/auriya">GitHub</a>. The <a href="/development/project-structure/">project structure</a> and <a href="/development/building/">build guide</a> cover the daemon, CLI, and Android app.
+<CardGrid>
+  <Card title="Rust daemon" icon="seti:rust">
+    Tracks system state, evaluates profiles, and applies supported hardware controls. Read the [runtime architecture](/architecture/overview/) and [event flow](/architecture/data-flow/).
+  </Card>
+  <Card title="Kala" icon="seti:c">
+    Observes graphics buffer submissions through an eBPF uprobe. The [implementation guide](/internals/kala-research/) covers kernel code, buffer tracking, integration, and measurement limits.
+  </Card>
+  <Card title="System monitoring" icon="analytics">
+    Read FPS, CPU/GPU load, and available temperatures. See [FPS sources](/internals/fps-detection/) and the [telemetry reference](/reference/stats-api/) for where readings come from.
+  </Card>
+  <Card title="Per-package profiles" icon="seti:json">
+    Applies game-specific governor, refresh-rate, and device settings when a configured package enters the foreground. See [game detection](/internals/game-detection/) and [profile fields](/reference/gamelist/).
+  </Card>
+  <Card title="CLI tools" icon="linux">
+    Controls the daemon and reads telemetry through a Unix socket. The [CLI reference](/reference/commands/) and [wire protocol](/internals/ipc-protocol/) include commands and responses.
+  </Card>
+  <Card title="Android manager" icon="seti:kotlin">
+    Edits configuration, displays live telemetry, and manages the optional HUD and session recordings. Read the [component implementation](/architecture/components/) and [first-run guide](/getting-started/first-run/).
+  </Card>
+</CardGrid>
 
 ## Documentation for tools
 
-Use <a href="/llms.txt">llms.txt</a> to discover pages, <a href="/llms-small.txt">llms-small.txt</a> for a compact bundle, or <a href="/llms-full.txt">llms-full.txt</a> for the full documentation. The <a href="/reference/llms/">LLM integration guide</a> explains how to use them.
+<CardGrid>
+  <Card title="llms.txt catalog" icon="open-book">
+    [`llms.txt`](/llms.txt) lists documentation routes for tools that need to discover the relevant page.
+  </Card>
+  <Card title="Full context bundles" icon="document">
+    [`llms-small.txt`](/llms-small.txt) and [`llms-full.txt`](/llms-full.txt) combine documentation into downloadable text bundles.
+  </Card>
+  <Card title="Agent and IDE context" icon="seti:config">
+    Use the [LLM integration guide](/reference/llms/) to supply the wiki as reference material alongside the checked-out source.
+  </Card>
+</CardGrid>

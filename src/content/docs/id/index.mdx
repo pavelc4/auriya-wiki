@@ -1,45 +1,59 @@
 ---
-title: Wiki Auriya
-description: Instalasi, konfigurasi, arsitektur, dan diagnostik Auriya untuk perangkat Android root.
+title: Auriya
+description: Profil performa per aplikasi dan pemantauan sistem untuk Android root.
 template: splash
 hero:
-  tagline: Atur profil game, baca telemetri frame, dan pahami perubahan yang diterapkan daemon pada perangkat.
+  tagline: Yet another Android performance module
+  image:
+    file: ../../../assets/kurukuru.gif
+    alt: Kurukuru, maskot Auriya berambut ungu dengan pakaian biru tua dan tangan terbentang.
   actions:
-    - text: Pasang Auriya
-      link: /id/getting-started/installation/
+    - text: Unduh
+      link: https://github.com/pavelc4/auriya/releases
       variant: primary
-    - text: Baca arsitekturnya
-      link: /id/architecture/overview/
+    - text: Mulai
+      link: /id/getting-started/requirements/
       variant: secondary
+    - text: Repositori GitHub
+      link: https://github.com/pavelc4/auriya
+      variant: minimal
 ---
 
-## Pilih halaman yang kamu butuhkan
+import { Card, CardGrid } from '@astrojs/starlight/components';
 
-<div class="doc-paths">
-  <div>
-    <h3>Siapkan perangkat</h3>
-    <p>Periksa <a href="/id/getting-started/requirements/">persyaratan Android 13 dan arm64</a>, lalu ikuti <a href="/id/getting-started/first-run/">penggunaan pertama</a> dan <a href="/id/getting-started/configuration/">konfigurasi</a>.</p>
-  </div>
-  <div>
-    <h3>Atur profil game</h3>
-    <p>Baca <a href="/id/reference/gamelist/">field profil game</a> dan <a href="/id/getting-started/performance-tuning/">panduan tuning</a> untuk memilih target FPS serta refresh rate layar.</p>
-  </div>
-  <div>
-    <h3>Ikuti alur runtime</h3>
-    <p>Baca <a href="/id/architecture/data-flow/">aliran data</a> untuk event dan thread worker, atau <a href="/id/reference/stats-api/">telemetri</a> untuk field JSON yang dibaca klien.</p>
-  </div>
-  <div>
-    <h3>Cari penyebab masalah</h3>
-    <p>Mulai dari <a href="/id/development/debugging/">diagnostik</a>, lalu gunakan <a href="/id/reference/commands/">referensi CLI</a> untuk memeriksa Binder, deteksi aplikasi aktif, dan dukungan perangkat.</p>
-  </div>
-</div>
+## Fitur utama
 
-## Yang berjalan di ponsel
-
-Modul root menyalakan daemon Rust saat boot. Daemon melacak aplikasi aktif, menerapkan profil game, dan memublikasikan telemetri lewat soket Unix. Kala menyediakan event frame untuk FAS pada kernel yang mendukungnya. Manajer Compose mengelola layar konfigurasi, HUD opsional, dan rekaman sesi.
-
-Kode sumber ada di <a href="https://github.com/pavelc4/auriya">GitHub</a>. <a href="/id/development/project-structure/">Struktur proyek</a> dan <a href="/id/development/building/">panduan build</a> membahas daemon, CLI, serta aplikasi Android.
+<CardGrid>
+  <Card title="Daemon Rust" icon="seti:rust">
+    Melacak keadaan sistem, mengevaluasi profil, dan menerapkan kontrol hardware yang didukung. Baca [arsitektur runtime](/id/architecture/overview/) dan [aliran event](/id/architecture/data-flow/).
+  </Card>
+  <Card title="Kala" icon="seti:c">
+    Mengamati penyerahan buffer grafis lewat uprobe eBPF. [Panduan implementasi](/id/internals/kala-research/) membahas kode kernel, tracker buffer, integrasi, dan batas pengukurannya.
+  </Card>
+  <Card title="Pemantauan sistem" icon="analytics">
+    Pantau FPS, beban CPU/GPU, dan suhu yang tersedia. Lihat [sumber FPS](/id/internals/fps-detection/) dan [referensi telemetri](/id/reference/stats-api/) untuk mengetahui asal pembacaannya.
+  </Card>
+  <Card title="Profil per paket" icon="seti:json">
+    Menerapkan governor, refresh rate, serta pengaturan perangkat per game ketika paket terdaftar masuk foreground. Lihat [deteksi game](/id/internals/game-detection/) dan [field profil](/id/reference/gamelist/).
+  </Card>
+  <Card title="Alat CLI" icon="linux">
+    Mengontrol daemon dan membaca telemetri lewat socket Unix. [Referensi CLI](/id/reference/commands/) serta [protokol komunikasi](/id/internals/ipc-protocol/) memuat perintah dan balasannya.
+  </Card>
+  <Card title="Manajer Android" icon="seti:kotlin">
+    Mengedit konfigurasi, menampilkan telemetri, serta mengelola HUD opsional dan rekaman sesi. Baca [implementasi komponen](/id/architecture/components/) dan [panduan penggunaan pertama](/id/getting-started/first-run/).
+  </Card>
+</CardGrid>
 
 ## Dokumentasi untuk alat bantu
 
-Gunakan <a href="/llms.txt">llms.txt</a> untuk menemukan halaman, <a href="/llms-small.txt">llms-small.txt</a> untuk bundel ringkas, atau <a href="/llms-full.txt">llms-full.txt</a> untuk dokumentasi lengkap. <a href="/id/reference/llms/">Panduan integrasi LLM</a> menjelaskan cara memakainya.
+<CardGrid>
+  <Card title="Katalog llms.txt" icon="open-book">
+    [`llms.txt`](/llms.txt) memuat daftar jalur dokumentasi agar alat dapat menemukan halaman yang dibutuhkan.
+  </Card>
+  <Card title="Bundel konteks lengkap" icon="document">
+    [`llms-small.txt`](/llms-small.txt) dan [`llms-full.txt`](/llms-full.txt) menggabungkan dokumentasi menjadi bundel teks yang dapat diunduh.
+  </Card>
+  <Card title="Konteks agent dan IDE" icon="seti:config">
+    Gunakan [panduan integrasi LLM](/id/reference/llms/) untuk memberikan wiki sebagai referensi bersama kode sumber yang sedang diperiksa.
+  </Card>
+</CardGrid>

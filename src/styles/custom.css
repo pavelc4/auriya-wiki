@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@layer theme, base, starlight, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
 
 @import "./fonts.css";
 @import "./variables.css";
@@ -11,3 +13,8 @@
 @import "./code.css";
 @import "./components.css";
 @import "./responsive.css";
+
+@theme {
+  --breakpoint-nav: 64rem;
+  --breakpoint-wide: 90rem;
+}

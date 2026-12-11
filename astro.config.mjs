@@ -19,7 +19,7 @@ export default defineConfig({
         themes: ['catppuccin-mocha', 'catppuccin-latte'],
         styleOverrides: {
           borderRadius: '8px',
-          borderWidth: '1px',
+          borderWidth: '0',
           borderColor: 'var(--m3-outline-variant)',
           codeBackground: 'var(--m3-surface-container)',
           codeFontFamily: 'var(--sl-font-mono)',
@@ -27,7 +27,7 @@ export default defineConfig({
           codeLineHeight: '1.7',
           uiFontFamily: 'var(--sl-font)',
           frames: {
-            shadowColor: 'rgba(0, 0, 0, 0.15)',
+            shadowColor: 'transparent',
             terminalBackground: 'var(--m3-surface-container)',
             terminalTitlebarBackground: 'var(--m3-surface-container-high)',
             terminalTitlebarBorderBottomColor: 'var(--m3-outline-variant)',
@@ -235,7 +235,11 @@ export default defineConfig({
         },
       ],
       components: {
+        Header: './src/components/Header.astro',
+        LanguageSelect: './src/components/LanguageSelect.astro',
+        ThemeSelect: './src/components/ThemeSelect.astro',
         Hero: './src/components/Hero.astro',
+        TwoColumnContent: './src/components/TwoColumnContent.astro',
       },
       customCss: [
         './src/styles/custom.css',

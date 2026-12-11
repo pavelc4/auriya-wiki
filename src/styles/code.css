@@ -11,9 +11,37 @@
 }
 
 .expressive-code .frame {
-  border-radius: var(--m3-shape-small);
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: var(--m3-surface-container);
   box-shadow: none;
 }
+
+.expressive-code .frame .header {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 44px;
+  padding: 0.35rem 3.5rem 0.35rem 1rem;
+  border-bottom: 0;
+  background: var(--m3-surface-container-high);
+}
+.expressive-code .frame .header::before {
+  display: none !important;
+}
+.expressive-code .frame pre { border-radius: 0 0 8px 8px; }
+.expressive-code .frame .title {
+  color: var(--m3-on-surface);
+  font-family: var(--sl-font);
+  font-size: 0.8rem;
+}
+.expressive-code .frame .title:empty { display: none; }
+.expressive-code .frame .copy { top: 0; right: 8px; }
+.expressive-code .copy button { border-radius: 6px; }
+.expressive-code .copy button:hover { background: var(--m3-surface-container-highest); }
 
 .expressive-code .copy button {
   min-width: 2.75rem;
